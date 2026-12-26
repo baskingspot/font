@@ -12,7 +12,7 @@ All notable changes to font are recorded here. The format follows
 
 ### Changed
 
-- `font` needs `baskingspot/text` at 723b0b6. If you also depend on `text`, pin that commit, so that you build only one version of it.
+- `font` needs `baskingspot/text` at da49cf1. If you also depend on `text`, pin that commit, so that you build only one version of it.
 
 ### Fixed
 

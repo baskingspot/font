@@ -91,39 +91,18 @@ fn compose(base: u21, mark: u21) ?u21 {
 
 /// Whether HarfBuzz can spell this letter as another one with a mark.
 pub fn decomposes(scalar: u21) bool {
-    return pairOf(scalar) != null;
+    return partsOf(scalar) != null;
 }
 
 /// The character that this one only repeats, such as omega for the ohm sign.
 pub fn original(scalar: u21) ?u21 {
-    const first, const second = canonical(scalar) orelse return null;
-    return if (second == 0) first else null;
+    const first, const second = normalize.decomposeStep(scalar) orelse return null;
+    return if (second == null) first else null;
 }
 
-fn pairOf(scalar: u21) ?[2]u21 {
-    const pair = canonical(scalar) orelse return null;
-    return if (pair[1] == 0 or property(scalar) != .unsupported) pair else null;
-}
-
-// One step of canonical decomposition, also for the characters that
-// composition never makes. The second part is zero if there is only one.
-fn canonical(scalar: u21) ?[2]u21 {
-    if (!normalize.isCompositionExcluded(scalar)) return normalize.decomposePair(scalar);
-    var storage: [1024]u8 = undefined;
-    var fixed: std.heap.FixedBufferAllocator = .init(&storage);
-    const parts = normalize.normalize(fixed.allocator(), .nfc, &.{scalar}) catch unreachable;
-    return switch (parts.len) {
-        1 => .{ parts[0], 0 },
-        2 => parts[0..2].*,
-        // The first two make a character that composition never makes either.
-        else => .{ switch (parts[0]) {
-            0x5e9 => 0xfb49,
-            0x1d158 => 0x1d15f,
-            0x1d1b9 => 0x1d1bb,
-            0x1d1ba => 0x1d1bc,
-            else => unreachable,
-        }, parts[2] },
-    };
+fn partsOf(scalar: u21) ?struct { u21, ?u21 } {
+    const base, const mark = normalize.decomposeStep(scalar) orelse return null;
+    return if (mark == null or property(scalar) != .unsupported) .{ base, mark } else null;
 }
 
 // Splits off marks as far as the font has them. Returns the letter or mark that
@@ -135,12 +114,12 @@ fn decompose(
     marks: *[4]Part,
     count: *usize,
 ) !?u21 {
-    const base, const mark = pairOf(scalar) orelse return null;
-    if (mark != 0 and try font.glyphIndex(mark) == 0) return null;
+    const base, const second = partsOf(scalar) orelse return null;
+    if (second) |mark| if (try font.glyphIndex(mark) == 0) return null;
     const present = try font.glyphIndex(base) != 0;
     const inner = if (whole or !present) try decompose(font, base, whole, marks, count) else null;
     if (inner == null and !present) return null;
-    if (mark == 0) return inner orelse base;
+    const mark = second orelse return inner orelse base;
     // No letter in the table has more than three marks.
     const class = fontClass(normalize.combiningClass(mark));
     marks[count.*] = .{ .scalar = mark, .class = class, .id = undefined };
@@ -545,8 +524,12 @@ test "every character comes apart in the same steps as in HarfBuzz" {
         var first: u32 = 0;
         var second: u32 = 0;
         const splits = hb_unicode_decompose(functions, scalar, &first, &second) != 0;
-        const expected: ?[2]u21 = if (splits) .{ @intCast(first), @intCast(second) } else null;
-        try testing.expectEqual(expected, canonical(scalar));
+        const step = normalize.decomposeStep(scalar);
+        try testing.expectEqual(splits, step != null);
+        if (step) |parts| {
+            try testing.expectEqual(first, parts[0]);
+            try testing.expectEqual(second, parts[1] orelse 0);
+        }
         if (normalize.isCompositionExcluded(scalar)) count += 1;
     }
     try testing.expect(count > 1000);
