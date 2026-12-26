@@ -33,8 +33,8 @@
     // internet connectivity.
     .dependencies = .{
         .text = .{
-            .url = "git+https://github.com/baskingspot/text#28ec49b8c29ef6860b996b8fa1a4099632d1153e",
-            .hash = "text-0.0.0-Aw0luemuEwB6B1BdbK6VdeX9fVNTufkpQQlnybXxEXip",
+            .url = "git+https://github.com/baskingspot/text#723b0b625941a38be2be1af7a633c9f3c41e8b15",
+            .hash = "text-0.0.0-Aw0ludUBFADVO36zNZ6eHyF_Uijf0XZOr0PQXdQGaEc2",
         },
     },
     // Specifies the set of files and directories that are included in this package.
