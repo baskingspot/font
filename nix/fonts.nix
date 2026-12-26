@@ -1,6 +1,7 @@
 # The fonts that the tests shape, as Debian 13 packages them. Tests check glyph
 # IDs and patch some tables, so another release of a font would fail them. The
-# snapshot archive keeps every version.
+# snapshot archive keeps every version. Debian has no variable font with metrics
+# that vary, so that one comes from resvg's tests.
 { pkgs }:
 let
   package =
@@ -10,6 +11,10 @@ let
       url = "https://snapshot.debian.org/archive/debian/20261215T000000Z/pool/main/f/${path}_all.deb";
       inherit sha256;
     };
+  robotoFlex = pkgs.fetchurl {
+    url = "https://raw.githubusercontent.com/linebender/resvg/v0.51.0/crates/resvg/tests/fonts/RobotoFlex.subset.ttf";
+    sha256 = "724582eca27d1159d06bf62f5f9cb10322e6c2229db28850c42be79a4d8f496e";
+  };
 in
 pkgs.runCommand "test-fonts" { nativeBuildInputs = [ pkgs.dpkg ]; } ''
   for package in ${
@@ -26,4 +31,5 @@ pkgs.runCommand "test-fonts" { nativeBuildInputs = [ pkgs.dpkg ]; } ''
     dpkg-deb -x $package unpacked
   done
   mv unpacked/usr/share/fonts/truetype $out
+  install -Dm644 ${robotoFlex} $out/roboto-flex/RobotoFlex.subset.ttf
 ''

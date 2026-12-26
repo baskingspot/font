@@ -239,6 +239,12 @@ so a font with more regions pays in time instead of every font in memory.
 Refuse stores with more than 16,384 axis ranges. Apply MVAR line metric deltas
 before scaling and rounding, including at the default instance.
 
+Give the line, underline, strikeout, letter heights and script offsets in font
+units too, unrounded, because SVG scales and transforms text after layout. A
+value that the font lacks is null, and the caller picks a fallback, since formats
+disagree about those. Read the variations of these metrics on request, so that
+opening a face costs no more and damage there costs only these metrics.
+
 ## Read outlines
 
 Accept uniform reciprocal-em matrices for CFF1 and CFF2. Validate up to 32

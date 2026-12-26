@@ -133,13 +133,32 @@ pub const Store = struct {
     }
 };
 
-/// Horizontal line deltas in fractional font units, including at implicit defaults.
+/// Metric deltas in fractional font units, including at implicit defaults.
 pub const Mvar = struct {
     ascender: f32 = 0,
     descender: f32 = 0,
     line_gap: f32 = 0,
+    underline_position: f32 = 0,
+    underline_thickness: f32 = 0,
+    strikeout_position: f32 = 0,
+    strikeout_thickness: f32 = 0,
+    x_height: f32 = 0,
+    cap_height: f32 = 0,
+    subscript_x: f32 = 0,
+    subscript_y: f32 = 0,
+    superscript_x: f32 = 0,
+    superscript_y: f32 = 0,
 
+    /// Resolve the first three only, so that damage to the others can't matter.
     pub fn init(bytes: []const u8, coords: []const i16) !Mvar {
+        return select(bytes, coords, .line);
+    }
+
+    pub fn initAll(bytes: []const u8, coords: []const i16) !Mvar {
+        return select(bytes, coords, .all);
+    }
+
+    fn select(bytes: []const u8, coords: []const i16, scope: enum { line, all }) !Mvar {
         if (try read(u32, bytes, 0) != 0x10000) return error.UnsupportedLayout;
         if (try read(u16, bytes, 4) != 0) return error.InvalidFont;
         const stride: usize = try read(u16, bytes, 6);
@@ -161,15 +180,31 @@ pub const Mvar = struct {
             if (tag <= previous) return error.InvalidFont;
             previous = tag;
             const metric = switch (tag) {
-                std.mem.readInt(u32, "hasc", .big) => &result.ascender,
-                std.mem.readInt(u32, "hdsc", .big) => &result.descender,
-                std.mem.readInt(u32, "hlgp", .big) => &result.line_gap,
-                else => continue,
+                number("hasc") => &result.ascender,
+                number("hdsc") => &result.descender,
+                number("hlgp") => &result.line_gap,
+                else => if (scope == .line) continue else switch (tag) {
+                    number("undo") => &result.underline_position,
+                    number("unds") => &result.underline_thickness,
+                    number("stro") => &result.strikeout_position,
+                    number("strs") => &result.strikeout_thickness,
+                    number("xhgt") => &result.x_height,
+                    number("cpht") => &result.cap_height,
+                    number("sbxo") => &result.subscript_x,
+                    number("sbyo") => &result.subscript_y,
+                    number("spxo") => &result.superscript_x,
+                    number("spyo") => &result.superscript_y,
+                    else => continue,
+                },
             };
             if (store == null) store = try .init(bytes[offset..], coords);
             metric.* = try store.?.delta(try read(u32, record, 4));
         }
         return result;
+    }
+
+    fn number(comptime tag: *const [4]u8) u32 {
+        return comptime std.mem.readInt(u32, tag, .big);
     }
 };
 

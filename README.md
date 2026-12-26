@@ -28,6 +28,7 @@ This project is incubating. It is unstable and its API will change, so pin a com
 
 - `Shaper` shapes a run of one script with one face. It covers Latin, Greek and Cyrillic, Arabic, Hebrew, Thai, Lao, nine Indian scripts, Khmer, Burmese, about 60 scripts from Sinhala to Tibetan, and about 70 that need no reordering. The glyphs match HarfBuzz 15.2.0.
 - `Shaper.Style` turns features on or off and names a language. Kerning, ligatures, marks, and variable advances work.
+- `Shaper.metrics` gives the line in pixels. `Shaper.unitMetrics` gives it in font units, with the underline, strikeout, letter heights and script offsets.
 - `Outlines` reads `glyf` with `gvar`, CFF and CFF2, and applies variation axes.
 - `Face` parses character maps, metrics and tables from a font or a collection.
 - `color` and `sbix` decode bitmap emoji, and `colr` reads layered color glyphs.
@@ -58,7 +59,7 @@ font builds with Zig 0.17. It depends on [text](https://github.com/baskingspot/t
 
 Direnv loads the dev shell, and `just ci` runs what CI runs.
 
-The tests link HarfBuzz and shape fonts from Debian 13. The dev shell provides both. `tools/generate_syllables.py` rebuilds the syllable tables from Unicode and HarfBuzz data.
+The tests link HarfBuzz and shape fonts from Debian 13, and one from resvg. The dev shell provides both. `tools/generate_syllables.py` rebuilds the syllable tables from Unicode and HarfBuzz data.
 
 ## License
 

@@ -8,7 +8,7 @@ OpenType fonts in Zig: parsing, shaping, and glyph outlines, with no C. It is in
 
 The code came from Framezero at commit `3958ff9`. `docs/slop/design.md` says why it works the way it does. Read it before changing behavior, and update it when a decision changes.
 
-The tests compare every glyph, cluster, advance and offset with HarfBuzz 15.2.0, on fonts from Debian 13. The dev shell builds the library in `nix/harfbuzz.nix` and unpacks the fonts in `nix/fonts.nix`. Do not let a test skip when either is missing.
+The tests compare every glyph, cluster, advance and offset with HarfBuzz 15.2.0, on fonts from Debian 13 and one from resvg. The dev shell builds the library in `nix/harfbuzz.nix` and unpacks the fonts in `nix/fonts.nix`. Do not let a test skip when either is missing.
 
 ## Environment
 

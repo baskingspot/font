@@ -8,6 +8,7 @@ All notable changes to font are recorded here. The format follows
 ### Added
 
 - `Shaper`, `Outlines`, `Face` and the OpenType table readers, moved from Framezero.
+- `Shaper.unitMetrics` returns the line, underline, strikeout, x-height, cap height, and subscript and superscript offsets in unrounded font units, with null for what the font lacks.
 
 ### Fixed
 

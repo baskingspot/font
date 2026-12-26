@@ -30,6 +30,10 @@ other_rules: bool = false,
 hvar: ?deltas.Hvar = null,
 store: ?deltas.Store = null,
 mvar: deltas.Mvar = .{},
+/// Set for a variable font with metrics that vary. unitMetrics reads the rest.
+mvar_table: ?[]const u8 = null,
+axes: usize = 0,
+normalized: [ot.variation.max_axes]i16 = undefined,
 
 glyphs: std.ArrayList(Item) = .empty,
 joining: std.ArrayList(ot.arabic.Item) = .empty,
@@ -417,7 +421,12 @@ pub fn initWithAxes(bytes: []const u8, index: u32, axes: []const Axis) !Shaper {
     if (try optional(&face, "GSUB")) |table| result.gsub = try .init(table, normalized);
     if (gpos) |table| result.gpos = try .init(table, normalized);
     if (coords.count == 0) return result;
-    if (try optional(&face, "MVAR")) |mvar| result.mvar = try .init(mvar, normalized);
+    if (try optional(&face, "MVAR")) |mvar| {
+        result.mvar = try .init(mvar, normalized);
+        result.mvar_table = mvar;
+        result.axes = coords.count;
+        result.normalized = coords.normalized;
+    }
     // Like HarfBuzz, use advances and anchors as they are at the default
     // coordinates, even if a region there claims a constant change.
     if (std.mem.allEqual(i16, normalized, 0)) return result;
@@ -440,19 +449,29 @@ fn preferTypographicMetrics(face: *ot.Face) !void {
     if (os.len < 64) return error.UnsupportedFont;
     if (os[63] & 0x80 == 0) return; // USE_TYPO_METRICS
     // HarfBuzz discards the whole table if a versioned tail is truncated.
+    if (!complete(os)) return error.UnsupportedFont;
+    if (blank(os)) return;
+    face.ascender = readInt(i16, os[68..70], .big);
+    face.descender = readInt(i16, os[70..72], .big);
+    face.line_gap = readInt(i16, os[72..74], .big);
+}
+
+// Whether OS/2 has a known version and every field of it.
+fn complete(os: []const u8) bool {
+    if (os.len < 2) return false;
     const size: usize = switch (readInt(u16, os[0..2], .big)) {
         0 => 78,
         1 => 86,
         2...4 => 96,
         5 => 100,
-        else => return error.UnsupportedFont,
+        else => return false,
     };
-    if (os.len < size) return error.UnsupportedFont;
-    // HarfBuzz treats zero weight, width and character bounds as an absent table.
-    if (readInt(u32, os[4..8], .big) == 0 and readInt(u32, os[64..68], .big) == 0) return;
-    face.ascender = readInt(i16, os[68..70], .big);
-    face.descender = readInt(i16, os[70..72], .big);
-    face.line_gap = readInt(i16, os[72..74], .big);
+    return os.len >= size;
+}
+
+// HarfBuzz treats zero weight, width and character bounds as an absent table.
+fn blank(os: []const u8) bool {
+    return readInt(u32, os[4..8], .big) == 0 and readInt(u32, os[64..68], .big) == 0;
 }
 
 fn pixelScale(self: *const Shaper, ppem: u16) f32 {
@@ -489,16 +508,89 @@ pub fn metrics(self: *const Shaper, ppem: u16) !Metrics {
     const scale = self.pixelScale(ppem);
     // Normalize before rounding. The magnitude of -32768 needs more than an i16.
     if (scale > scale_max) return error.UnsupportedPpem;
+    const line = self.lineUnits();
     return .{
-        .ascender = scaled(
-            @abs(@as(f32, @floatFromInt(self.face.ascender)) + self.mvar.ascender),
-            scale,
-        ),
-        .descender = scaled(
-            -@abs(@as(f32, @floatFromInt(self.face.descender)) + self.mvar.descender),
-            scale,
-        ),
-        .line_gap = scaled(@as(f32, @floatFromInt(self.face.line_gap)) + self.mvar.line_gap, scale),
+        .ascender = scaled(line.ascender, scale),
+        .descender = scaled(line.descender, scale),
+        .line_gap = scaled(line.line_gap, scale),
+    };
+}
+
+/// Font units with y up, for the chosen axes and before any rounding. Divide by
+/// face.units_per_em for a fraction of the em. Null marks what the font doesn't
+/// say. A zero comes from the font.
+pub const UnitMetrics = struct {
+    /// The same line as Metrics.
+    line: Line,
+    underline: ?Rule,
+    strikeout: ?Rule,
+    x_height: ?f32,
+    cap_height: ?f32,
+    subscript: ?Offset,
+    superscript: ?Offset,
+
+    pub const Line = struct { ascender: f32, descender: f32, line_gap: f32 };
+    /// The top edge above the baseline, negative below it, and the thickness.
+    pub const Rule = struct { position: f32, thickness: f32 };
+    /// As OS/2 stores it: how far to move right, and away from the baseline. So
+    /// a positive y moves a subscript down and a superscript up.
+    pub const Offset = struct { x: f32, y: f32 };
+};
+
+/// A damaged or unknown OS/2 or post table counts as missing. Damaged variations
+/// are an error, although metrics still works if its own three are intact.
+pub fn unitMetrics(self: *const Shaper) !UnitMetrics {
+    const change: deltas.Mvar = if (self.mvar_table) |table|
+        try .initAll(table, self.normalized[0..self.axes])
+    else
+        .{};
+    var result: UnitMetrics = .{
+        .line = self.lineUnits(),
+        .underline = null,
+        .strikeout = null,
+        .x_height = null,
+        .cap_height = null,
+        .subscript = null,
+        .superscript = null,
+    };
+    // Every version of post starts with the same 32 bytes.
+    if (try optional(&self.face, "post")) |post| if (post.len >= 32) {
+        result.underline = .{
+            .position = varied(post, 8, change.underline_position),
+            .thickness = varied(post, 10, change.underline_thickness),
+        };
+    };
+    const os = try optional(&self.face, "OS/2") orelse return result;
+    if (!complete(os) or blank(os)) return result;
+    result.subscript = .{
+        .x = varied(os, 14, change.subscript_x),
+        .y = varied(os, 16, change.subscript_y),
+    };
+    result.superscript = .{
+        .x = varied(os, 22, change.superscript_x),
+        .y = varied(os, 24, change.superscript_y),
+    };
+    result.strikeout = .{
+        .position = varied(os, 28, change.strikeout_position),
+        .thickness = varied(os, 26, change.strikeout_thickness),
+    };
+    if (readInt(u16, os[0..2], .big) >= 2) {
+        result.x_height = varied(os, 86, change.x_height);
+        result.cap_height = varied(os, 88, change.cap_height);
+    }
+    return result;
+}
+
+fn varied(table: []const u8, comptime offset: usize, change: f32) f32 {
+    return @as(f32, @floatFromInt(readInt(i16, table[offset..][0..2], .big))) + change;
+}
+
+fn lineUnits(self: *const Shaper) UnitMetrics.Line {
+    const face = &self.face;
+    return .{
+        .ascender = @abs(@as(f32, @floatFromInt(face.ascender)) + self.mvar.ascender),
+        .descender = -@abs(@as(f32, @floatFromInt(face.descender)) + self.mvar.descender),
+        .line_gap = @as(f32, @floatFromInt(face.line_gap)) + self.mvar.line_gap,
     };
 }
 
@@ -1696,6 +1788,46 @@ const Reference = if (builtin.is_test) struct {
         };
     }
 
+    fn unitMetrics(native: *Reference, units_per_em: u16) UnitMetrics {
+        const scale = @as(i32, units_per_em) * precision;
+        native.api.hb_font_set_scale(native.font, scale, scale);
+        return .{
+            .line = .{
+                .ascender = native.metric("hasc").?,
+                .descender = native.metric("hdsc").?,
+                .line_gap = native.metric("hlgp").?,
+            },
+            .underline = if (native.metric("undo")) |top| .{
+                .position = top,
+                .thickness = native.metric("unds").?,
+            } else null,
+            .strikeout = if (native.metric("stro")) |top| .{
+                .position = top,
+                .thickness = native.metric("strs").?,
+            } else null,
+            .x_height = native.metric("xhgt"),
+            .cap_height = native.metric("cpht"),
+            .subscript = if (native.metric("sbxo")) |x| .{
+                .x = x,
+                .y = native.metric("sbyo").?,
+            } else null,
+            .superscript = if (native.metric("spxo")) |x| .{
+                .x = x,
+                .y = native.metric("spyo").?,
+            } else null,
+        };
+    }
+
+    // HarfBuzz rounds positions, so ask for them in small parts of a font unit.
+    const precision = 1024;
+
+    fn metric(native: *Reference, tag: *const [4]u8) ?f32 {
+        var value: i32 = undefined;
+        const number = readInt(u32, tag, .big);
+        if (native.api.hb_ot_metrics_get_position(native.font, number, &value) == 0) return null;
+        return @as(f32, @floatFromInt(value)) / precision;
+    }
+
     fn shape(self: *Reference, text: []const u8, ppem: u16, out: []Glyph) ![]const Glyph {
         var it = (try Utf8View.init(text)).iterator();
         const run: Run = .next(&it, ppem);
@@ -1799,6 +1931,7 @@ const Reference = if (builtin.is_test) struct {
         hb_font_destroy: *const fn (*Font) callconv(.c) void,
         hb_font_set_scale: *const fn (*Font, c_int, c_int) callconv(.c) void,
         hb_font_set_ppem: *const fn (*Font, c_uint, c_uint) callconv(.c) void,
+        hb_ot_metrics_get_position: *const fn (*Font, u32, *i32) callconv(.c) c_int,
         hb_font_get_h_extents: *const fn (*Font, *Extents) callconv(.c) c_int,
         hb_language_from_string: *const fn ([*]const u8, c_int) callconv(.c) ?*const Tongue,
         hb_buffer_create: *const fn () callconv(.c) *Buffer,
@@ -2817,6 +2950,145 @@ fn checkMetrics(bytes: []const u8, line_gap: i32) !void {
     for ([_]u16{ 32, 16, 13 }) |ppem| {
         try testing.expectEqual(try reference.metrics(ppem), try shaper.metrics(ppem));
     }
+}
+
+test "font-unit metrics follow the axes of a variable font like in HarfBuzz" {
+    const bytes = try readFont("roboto-flex/RobotoFlex.subset.ttf");
+    defer testing.allocator.free(bytes);
+    var seen: [3]f32 = undefined;
+    // This font varies the heights of capitals and small letters. These values are
+    // halfway along each axis, because HarfBuzz rounds others later than we do.
+    for (&seen, [_][]const Axis{
+        &.{},
+        &.{ .{ .tag = "YTUC".*, .value = 620 }, .{ .tag = "YTLC".*, .value = 465 } },
+        &.{
+            .{ .tag = "wght".*, .value = 700 },
+            .{ .tag = "YTUC".*, .value = 736 },
+            .{ .tag = "YTLC".*, .value = 542 },
+        },
+    }) |*height, axes| {
+        var shaper = try initWithAxes(bytes, 0, axes);
+        defer shaper.deinit(testing.allocator);
+        try expectUnits(bytes, axes, try shaper.unitMetrics());
+        height.* = (try shaper.unitMetrics()).x_height.?;
+    }
+    try testing.expectEqual(1052, seen[0]);
+    try testing.expect(seen[1] < 1000 and seen[2] > 1100);
+}
+
+fn expectUnits(bytes: []const u8, axes: []const Axis, actual: UnitMetrics) !void {
+    var reference = try Reference.open(bytes, 0, axes);
+    defer reference.deinit();
+    const face = try openFace(bytes, 0);
+    var rounded = actual;
+    roundUnits(&rounded);
+    try testing.expectEqual(reference.unitMetrics(face.units_per_em), rounded);
+}
+
+fn roundUnits(group: anytype) void {
+    switch (@typeInfo(@TypeOf(group.*))) {
+        .optional => if (group.*) |*value| roundUnits(value),
+        .@"struct" => |info| inline for (info.field_names) |name| roundUnits(&@field(group, name)),
+        else => group.* = @round(group.* * Reference.precision) / Reference.precision,
+    }
+}
+
+test "every font-unit metric takes its own delta, and a missing one is not zero" {
+    const bytes = try testFont();
+    defer testing.allocator.free(bytes);
+    try variableFont(bytes, .MVAR, 0);
+    const face: ot.Face = try .init(bytes);
+    const data = @constCast(try face.table("MVAR"));
+    const tags = [_]*const [4]u8{
+        "cpht", "hasc", "hdsc", "hlgp", "sbxo", "sbyo", "spxo",
+        "spyo", "stro", "strs", "undo", "unds", "xhgt",
+    };
+    // One word per tag, all different, in a region that covers every instance.
+    const store = 12 + 8 * tags.len;
+    const header = [_]u16{ 1, 0, 0, 8, tags.len, store };
+    const regions = [_]u16{ 1, 0, 12, 1, 0, 28, 2, 1, 0, 0, 16384, 0, 0, 16384, tags.len, 1, 1, 0 };
+    for (header, 0..) |value, i| std.mem.writeInt(u16, data[2 * i ..][0..2], value, .big);
+    for (regions, 0..) |value, i| std.mem.writeInt(u16, data[store + 2 * i ..][0..2], value, .big);
+    for (tags, 0..) |tag, i| {
+        const record = data[12 + 8 * i ..][0..8];
+        @memcpy(record[0..4], tag);
+        std.mem.writeInt(u32, record[4..8], @intCast(i), .big);
+        const row = data[store + 2 * regions.len + 2 * i ..][0..2];
+        std.mem.writeInt(i16, row, 7 + 10 * @as(i16, @intCast(i)), .big);
+    }
+    // Version 2 needs more room than the font's own table has.
+    const os = data[512..][0..96];
+    @memset(os, 0);
+    const original = try face.table("OS/2");
+    @memcpy(os[0..original.len], original);
+    os[1] = 2;
+    const directory = @constCast(face.directory);
+    for (0..directory.len / 16) |i| {
+        const record = directory[16 * i ..][0..16];
+        if (!std.mem.eql(u8, record[0..4], "OS/2")) continue;
+        std.mem.writeInt(u32, record[8..12], @intCast(os.ptr - bytes.ptr), .big);
+        std.mem.writeInt(u32, record[12..16], os.len, .big);
+    }
+    for ([_]usize{ 14, 16, 22, 24, 26, 28, 86, 88 }, 0..) |field, i| {
+        std.mem.writeInt(i16, os[field..][0..2], 1000 + 100 * @as(i16, @intCast(i)), .big);
+    }
+    // The last delta takes this height to zero, which still is a value.
+    std.mem.writeInt(i16, os[86..88], -127, .big);
+    const all = try checkUnits(bytes);
+    try testing.expectEqual(0, all.x_height);
+    try testing.expect(all.underline != null and all.superscript != null);
+
+    // A row that doesn't exist costs the metrics that read it, not the face.
+    const row = data[12 + 8 * 12 + 7 ..][0..1];
+    row[0] = tags.len;
+    var damaged = try init(bytes, 0);
+    defer damaged.deinit(testing.allocator);
+    _ = try damaged.metrics(16);
+    try testing.expectError(error.InvalidFont, damaged.unitMetrics());
+    row[0] = 12;
+
+    os[1] = 1;
+    const old = try checkUnits(bytes);
+    try testing.expectEqual(null, old.x_height);
+    try testing.expectEqual(null, old.cap_height);
+    try testing.expectEqual(all.strikeout, old.strikeout);
+    os[1] = 2;
+
+    for (0..directory.len / 16) |i| {
+        const record = directory[16 * i ..][0..16];
+        // Cut each table short, then hide it.
+        const size: u32 = if (std.mem.eql(u8, record[0..4], "OS/2"))
+            95
+        else if (std.mem.eql(u8, record[0..4], "post"))
+            31
+        else
+            continue;
+        const saved = record.*;
+        std.mem.writeInt(u32, record[12..16], size, .big);
+        const short = try checkUnits(bytes);
+        record.* = saved;
+        record[0] = 'x';
+        const absent = try checkUnits(bytes);
+        record.* = saved;
+        try testing.expectEqual(short, absent);
+        if (size == 31) {
+            try testing.expectEqual(null, absent.underline);
+            try testing.expectEqual(all.strikeout, absent.strikeout);
+        } else {
+            try testing.expectEqual(null, absent.strikeout);
+            try testing.expectEqual(null, absent.x_height);
+            try testing.expectEqual(null, absent.subscript);
+            try testing.expectEqual(all.underline, absent.underline);
+        }
+    }
+}
+
+fn checkUnits(bytes: []const u8) !UnitMetrics {
+    var shaper = try init(bytes, 0);
+    defer shaper.deinit(testing.allocator);
+    const actual = try shaper.unitMetrics();
+    try expectUnits(bytes, &.{}, actual);
+    return actual;
 }
 
 test "simple ranges match HarfBuzz" {
