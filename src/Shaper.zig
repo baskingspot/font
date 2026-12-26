@@ -1072,10 +1072,14 @@ fn mapGlyphs(self: *Shaper, gpa: Allocator, bytes: []const u8, run: Run) !Mappin
             }
             continue;
         };
-        const id = nominal(face, mapped) catch |err| {
+        // Like HarfBuzz, never respell a character that has a selector.
+        const selected = it.i < bytes.len and bytes[it.i] >= 128 and
+            isSelector(scalarAt(bytes, it.i));
+        const spelled = if (selected) face.glyphIndex(mapped) else nominal(face, mapped);
+        const id = spelled catch |err| {
             if (err != error.MissingComposite) return err;
             var none: std.unicode.Utf8Iterator = .{ .bytes = "", .i = 0 };
-            const parts = try self.mapLatin(scalar, offset, &none, glyphs[count..]);
+            const parts = try self.mapLatin(scalar, cluster, &none, glyphs[count..]);
             count += parts.glyphs.len;
             marked = marked or parts.marked;
             continue;
@@ -1272,8 +1276,8 @@ fn mapLatin(
         out[i] = mapPart(part, offset);
         if (i == 0) {
             out[i].props.mark = false;
-            // A space can hold marks. Only some fonts have every kind.
-            if (Space.named(part.scalar) != null) {
+            // Spaces and hyphens can hold marks. Only some fonts have every kind.
+            if (Space.named(part.scalar) != null or part.scalar == 0x2011) {
                 out[i].id = try nominal(face, part.scalar);
                 if (out[i].id != 0) out[i].kind = try Space.kindOf(face, part.scalar);
             }
@@ -1317,9 +1321,10 @@ fn isVoicing(scalar: u21) bool {
 // selectors, not marks alone.
 fn isSequence(cluster: []const u8) bool {
     var it = Utf8View.initUnchecked(cluster).iterator();
-    if (pictograph(it.nextCodepoint().?)) return true;
+    const picture = pictograph(it.nextCodepoint().?);
     while (it.nextCodepoint()) |scalar| {
         if (scalar == 0x34f) continue;
+        if (picture and pictograph(scalar)) return true;
         if (Item.Kind.of(scalar) != null or scalar == 0x20e3 or isVoicing(scalar)) return true;
     }
     return false;
@@ -3317,6 +3322,42 @@ test "characters that composition never makes match HarfBuzz" {
                 const got = try shaper.shapeRange(testing.allocator, text, range, run, &actual);
                 try testing.expectEqualSlices(Glyph, want, got);
             }
+        }
+    }
+}
+
+test "symbols hold marks like in HarfBuzz" {
+    var actual: [64]Glyph = undefined;
+    var expected: [64]Glyph = undefined;
+    for ([_][]const u8{
+        "dejavu/DejaVuSans.ttf",
+        "jetbrains-mono/JetBrainsMono-Regular.ttf",
+        "noto/NotoMusic-Regular.ttf",
+        "znamenny/NotoZnamennyMusicalNotation-Regular.ttf",
+    }) |name| {
+        const bytes = try readFont(name);
+        defer testing.allocator.free(bytes);
+        var shaper = try init(bytes, 0);
+        defer shaper.deinit(testing.allocator);
+        var reference = try Reference.open(bytes, 0, &.{});
+        defer reference.deinit();
+        for ([_][]const u8{
+            // From resvg's colrv0.svg.
+            "\u{1cf5c}\u{1cf3d} \u{1cf71} \u{1cf72}\u{1cf06} \u{1cf73} " ++
+                "\u{1cf6f}\u{1cf3c}\u{1cf05} " ++
+                "\u{1cf92}\u{1cf30}\u{1cf3b}\u{1cf05}\u{1cf22}\u{1cf2a}",
+            // Whole, in parts, and with another mark that parts them.
+            "=\u{338}≠≮\u{338}≠\u{323}\u{301}",
+            // Symbols that emoji sequences can start with too.
+            "★\u{301}©\u{338}😀\u{323}",
+            "\u{2011}\u{301}∑\u{20dd}",
+            // Notes come apart into a head and a stem, which is no ordinary mark.
+            "\u{1d15e}\u{1d161}\u{301}\u{1d1bf}\u{1d167}",
+        }) |text| {
+            errdefer std.debug.print("{s} {s}\n", .{ name, text });
+            const want = try reference.shape(text, 32, &expected);
+            const got = try shaper.shape(testing.allocator, text, 32, &actual);
+            try testing.expectEqualSlices(Glyph, want, got);
         }
     }
 }

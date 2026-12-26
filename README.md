@@ -59,7 +59,7 @@ font builds with Zig 0.17. It depends on [text](https://github.com/baskingspot/t
 
 Direnv loads the dev shell, and `just ci` runs what CI runs.
 
-The tests link HarfBuzz and shape fonts from Debian 13, and one from resvg. The dev shell provides both. `tools/generate_syllables.py` rebuilds the syllable tables from Unicode and HarfBuzz data.
+The tests link HarfBuzz and shape fonts from Debian 13, and two from resvg. The dev shell provides both. `tools/generate_syllables.py` rebuilds the syllable tables from Unicode and HarfBuzz data.
 
 ## License
 

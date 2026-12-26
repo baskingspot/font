@@ -22,27 +22,26 @@ const Property = union(enum) {
 fn property(scalar: u21) Property {
     const category = unicode.category(scalar);
     const block = isListed(scalar);
-    // A letter takes marks, and a mark of class zero selects a variant or hides,
-    // which the shaper maps itself.
-    const strict = !block and switch (unicode.script(scalar)) {
+    const known = block or switch (unicode.script(scalar)) {
         // Their marked letters need no reordering beyond canonical order.
-        .Latin, .Greek, .Cyrillic, .Hiragana, .Katakana, .Inherited => true,
+        .Latin, .Greek, .Cyrillic, .Hiragana, .Katakana, .Inherited, .Common => true,
         // The other plain scripts of script.zig that have marks. None compose.
-        .Bamum, .Bassa_Vah, .Coptic, .Egyptian_Hieroglyphs, .Ethiopic, .Glagolitic => false,
-        .Mende_Kikakui, .Nyiakeng_Puachue_Hmong, .Old_Permic, .Pahawh_Hmong, .Samaritan => false,
-        .SignWriting, .Thaana, .Tifinagh => false,
-        else => return .unsupported,
+        .Bamum, .Bassa_Vah, .Coptic, .Egyptian_Hieroglyphs, .Ethiopic, .Glagolitic => true,
+        .Mende_Kikakui, .Nyiakeng_Puachue_Hmong, .Old_Permic, .Pahawh_Hmong, .Samaritan => true,
+        .SignWriting, .Thaana, .Tifinagh => true,
+        else => false,
     };
+    if (!known) return .unsupported;
+    // The shaper maps selectors and controls itself, except for the grapheme
+    // joiner, which keeps its place among the marks.
+    if (!block and scalar != 0x34f and Kind.of(scalar) != null) return .unsupported;
     switch (category) {
-        .Lu, .Ll, .Lt, .Lm, .Lo => return .starter,
         .Mn, .Me => {},
-        .Mc, .Cn => return .unsupported,
-        else => return if (strict) .unsupported else .starter,
+        .Mc, .Cn, .Cc => return .unsupported,
+        else => return .starter,
     }
     const class = normalize.combiningClass(scalar);
-    if (class != 0) return .{ .mark = fontClass(class) };
-    // Enclosing marks and the grapheme joiner keep their place.
-    return if (strict and category != .Me and scalar != 0x34f) .unsupported else .{ .mark = null };
+    return .{ .mark = if (class == 0) null else fontClass(class) };
 }
 
 // Hebrew, Arabic with Syriac, Thai and Lao. Order holds their other rules.
@@ -87,7 +86,6 @@ fn fontClass(class: u8) u8 {
 
 fn compose(base: u21, mark: u21) ?u21 {
     const composite = normalize.composePair(base, mark) orelse return null;
-    // Symbols, such as a crossed out equals sign, stay in parts.
     return if (property(composite) == .starter) composite else null;
 }
 
@@ -144,7 +142,8 @@ fn decompose(
     if (inner == null and !present) return null;
     if (mark == 0) return inner orelse base;
     // No letter in the table has more than three marks.
-    marks[count.*] = .{ .scalar = mark, .class = property(mark).mark orelse 0, .id = undefined };
+    const class = fontClass(normalize.combiningClass(mark));
+    marks[count.*] = .{ .scalar = mark, .class = class, .id = undefined };
     count.* += 1;
     return inner orelse base;
 }

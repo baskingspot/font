@@ -13,4 +13,5 @@ All notable changes to font are recorded here. The format follows
 ### Fixed
 
 - `Shaper` shapes characters that Unicode only decomposes, such as U+0340, U+1F71, the ohm sign and Hebrew letters with points, instead of returning `error.UnsupportedShaping`.
+- `Shaper` shapes symbols and punctuation with combining marks, such as Znamenny notation, and draws "=" with U+0338 as "≠" if the font has it.
 - `Shaper` draws a missing character with a variation selector as glyph 0, like HarfBuzz, instead of respelling it or returning `error.UnsupportedShaping`.
