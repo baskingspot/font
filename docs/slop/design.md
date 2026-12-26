@@ -68,6 +68,11 @@ font lacks a composite, draw the letter and its marks, but split off only marks
 that the font has. Glyphs that a substitution makes from a letter keep its byte
 offset. The Unicode tables come from `text`. This avoids rewriting application
 text or maintaining a second offset map.
+Take apart the characters that composition never makes too, such as the ohm sign,
+the tone mark U+0340 and Hebrew letters with points, as HarfBuzz does. Text from
+elsewhere holds them, and a font often has only what they stand for. `text` gives
+no single step for these, so derive it from the composed form. A character with a
+variation selector stays as it is.
 Hang a mark that has no letter at the start of a line from a dotted circle, so that
 it is not a box. A mark after a hidden control has a letter before that control.
 Leave it there without a circle, so that a font with GPOS can still place it on the

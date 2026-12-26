@@ -33,7 +33,6 @@ fn property(scalar: u21) Property {
         .SignWriting, .Thaana, .Tifinagh => false,
         else => return .unsupported,
     };
-    if (normalize.isCompositionExcluded(scalar)) return .unsupported;
     switch (category) {
         .Lu, .Ll, .Lt, .Lm, .Lo => return .starter,
         .Mn, .Me => {},
@@ -97,13 +96,40 @@ pub fn decomposes(scalar: u21) bool {
     return pairOf(scalar) != null;
 }
 
-fn pairOf(scalar: u21) ?[2]u21 {
-    const pair = normalize.decomposePair(scalar) orelse return null;
-    return if (property(scalar) == .starter) pair else null;
+/// The character that this one only repeats, such as omega for the ohm sign.
+pub fn original(scalar: u21) ?u21 {
+    const first, const second = canonical(scalar) orelse return null;
+    return if (second == 0) first else null;
 }
 
-// Splits off marks as far as the font has them. Returns the letter that is
-// left, or null if the font can't spell the first one in parts.
+fn pairOf(scalar: u21) ?[2]u21 {
+    const pair = canonical(scalar) orelse return null;
+    return if (pair[1] == 0 or property(scalar) != .unsupported) pair else null;
+}
+
+// One step of canonical decomposition, also for the characters that
+// composition never makes. The second part is zero if there is only one.
+fn canonical(scalar: u21) ?[2]u21 {
+    if (!normalize.isCompositionExcluded(scalar)) return normalize.decomposePair(scalar);
+    var storage: [1024]u8 = undefined;
+    var fixed: std.heap.FixedBufferAllocator = .init(&storage);
+    const parts = normalize.normalize(fixed.allocator(), .nfc, &.{scalar}) catch unreachable;
+    return switch (parts.len) {
+        1 => .{ parts[0], 0 },
+        2 => parts[0..2].*,
+        // The first two make a character that composition never makes either.
+        else => .{ switch (parts[0]) {
+            0x5e9 => 0xfb49,
+            0x1d158 => 0x1d15f,
+            0x1d1b9 => 0x1d1bb,
+            0x1d1ba => 0x1d1bc,
+            else => unreachable,
+        }, parts[2] },
+    };
+}
+
+// Splits off marks as far as the font has them. Returns the letter or mark that
+// is left, or null if the font can't spell the first one in parts.
 fn decompose(
     font: anytype,
     scalar: u21,
@@ -112,10 +138,11 @@ fn decompose(
     count: *usize,
 ) !?u21 {
     const base, const mark = pairOf(scalar) orelse return null;
-    if (try font.glyphIndex(mark) == 0) return null;
+    if (mark != 0 and try font.glyphIndex(mark) == 0) return null;
     const present = try font.glyphIndex(base) != 0;
     const inner = if (whole or !present) try decompose(font, base, whole, marks, count) else null;
     if (inner == null and !present) return null;
+    if (mark == 0) return inner orelse base;
     // No letter in the table has more than three marks.
     marks[count.*] = .{ .scalar = mark, .class = property(mark).mark orelse 0, .id = undefined };
     count.* += 1;
@@ -158,7 +185,7 @@ pub fn mapCluster(
         out[0].id = try font.glyphIndex(first);
         return out[0..1];
     }
-    var len = try collect(order, it, out);
+    var len = try collect(font, order, it, out);
     const marked = len != 1;
 
     // A letter alone keeps its own glyph, or splits no further than it must.
@@ -207,7 +234,7 @@ pub fn mapCluster(
 }
 
 // Take the marks after the first character. Return how many parts there are.
-fn collect(order: Order, it: *std.unicode.Utf8Iterator, out: *Cluster) !usize {
+fn collect(font: anytype, order: Order, it: *std.unicode.Utf8Iterator, out: *Cluster) !usize {
     const first = out[0].scalar;
     switch (property(first)) {
         // Only text itself can start with a mark.
@@ -216,7 +243,7 @@ fn collect(order: Order, it: *std.unicode.Utf8Iterator, out: *Cluster) !usize {
             out[0].class = class orelse 0;
         },
         .starter => {},
-        .unsupported => if (!carries(first)) return error.UnsupportedLayout,
+        .unsupported => if (!carries(original(first) orelse first)) return error.UnsupportedLayout,
     }
     var len: usize = 1;
     if (order == .thai and isSaraAm(first)) {
@@ -244,8 +271,17 @@ fn collect(order: Order, it: *std.unicode.Utf8Iterator, out: *Cluster) !usize {
             out[len + 1] = .{ .scalar = scalar - 1, .id = undefined, .class = 0 };
             len += 2;
         } else {
-            out[len] = .{ .scalar = scalar, .id = undefined, .class = next.mark orelse 0 };
-            len += 1;
+            var split: [4]Part = undefined;
+            var count: usize = 0;
+            // Only marks that composition never makes come apart.
+            const mark = if (normalize.isCompositionExcluded(scalar))
+                try decompose(font, scalar, true, &split, &count) orelse scalar
+            else
+                scalar;
+            if (len + count >= out.len) return error.UnsupportedLayout;
+            out[len] = .{ .scalar = mark, .id = undefined, .class = next.mark orelse 0 };
+            @memcpy(out[len + 1 ..][0..count], split[0..count]);
+            len += 1 + count;
         }
     }
     return len;
@@ -497,10 +533,29 @@ test "a grapheme joiner keeps marks apart if they would change places" {
     }
 }
 
+// HarfBuzz carries its own tables. Zero stands for no second part here too.
+extern fn hb_unicode_decompose(*anyopaque, u32, *u32, *u32) c_int;
+extern fn hb_unicode_funcs_get_default() *anyopaque;
+
+test "every character comes apart in the same steps as in HarfBuzz" {
+    const functions = hb_unicode_funcs_get_default();
+    var count: usize = 0;
+    for (0..0x110000) |i| {
+        const scalar: u21 = @intCast(i);
+        errdefer std.debug.print("U+{X:0>4}\n", .{scalar});
+        var first: u32 = 0;
+        var second: u32 = 0;
+        const splits = hb_unicode_decompose(functions, scalar, &first, &second) != 0;
+        const expected: ?[2]u21 = if (splits) .{ @intCast(first), @intCast(second) } else null;
+        try testing.expectEqual(expected, canonical(scalar));
+        if (normalize.isCompositionExcluded(scalar)) count += 1;
+    }
+    try testing.expect(count > 1000);
+}
+
 test "defer unsupported stacks" {
     const font: TestFont = .{};
     for ([_][]const u8{
-        "e\u{340}",
         "\u{301}",
         "X" ++ @as([66]u8, @bitCast(@as([33][2]u8, @splat("\u{301}".*)))),
     }) |text| {

@@ -663,7 +663,7 @@ fn plainRtl(text: []const u8, range: Range, script: Script) bool {
             // Signs that enclose a number, then vowels of Unicode's Inherited script.
             0x0600...0x0605, 0x08e2 => script == .Arabic,
             // Two dots above mark a Syriac plural.
-            0x0300...0x033f => script == .Syriac,
+            0x0300...0x0341, 0x0343, 0x0344 => script == .Syriac,
             0x064b...0x0655, 0x0670 => script == .Arabic or script == .Syriac,
             else => own == .Common or own == script,
         };
@@ -716,20 +716,18 @@ fn nominal(face: *const ot.Face, scalar: u21) !u16 {
             if (tail != 0 and try face.glyphIndex(0x11a7 + tail) == 0) return 0;
             return error.UnsupportedLayout;
         },
-        0x212a => return face.glyphIndex('K'),
         else => if (Space.named(scalar) != null) return face.glyphIndex(' '),
     }
+    if (ot.normalize.original(scalar)) |same| return nominal(face, same);
     if (ot.normalize.decomposes(scalar)) return error.MissingComposite;
     return switch (scalar) {
-        0x80...0x9f, 0x340...0x344, 0x374, 0x37e, 0x385, 0x387 => error.UnsupportedLayout,
+        0x80...0x9f, 0x385 => error.UnsupportedLayout,
         0x1f71...0x1fff => error.UnsupportedLayout,
-        0x2028, 0x2029, 0x2065, 0x2126, 0x212b, 0x219a...0x22ed => error.UnsupportedLayout,
-        0x2329, 0x232a, 0x2adc => error.UnsupportedLayout,
-        0xf900...0xfaff, 0xfb1d...0xfb4f, 0xfff9...0xfffb => error.UnsupportedLayout,
+        0x2028, 0x2029, 0x2065, 0x219a...0x22ed, 0x2adc => error.UnsupportedLayout,
+        0xfff9...0xfffb => error.UnsupportedLayout,
         0x11000...0x16fff,
         0x1bca0...0x1bca3,
         0x1d15e...0x1d1c0,
-        0x2f800...0x2fa1f,
         0xe0000...0xe0fff,
         => {
             return error.UnsupportedLayout;
@@ -1242,7 +1240,13 @@ fn mapSequence(face: *const ot.Face, bytes: []const u8, offset: usize, out: []It
     const first = it.nextCodepoint().?;
     var scripts: ot.script.Iterator = .{ .clusters = .init(bytes[offset..it.i]) };
     if (scripts.next().?.complex) return error.UnsupportedLayout;
-    const id = try nominal(face, first);
+    const second = it.i;
+    // Like HarfBuzz, never respell a character that has a selector.
+    const selected = while (it.nextCodepoint()) |scalar| {
+        if (isSelector(scalar)) break true;
+    } else false;
+    it.i = second;
+    const id = if (selected) try face.glyphIndex(first) else try nominal(face, first);
     // A space can hold a joiner too.
     const space: Item.Kind = if (id != 0 and first >= 128) try Space.kindOf(
         face,
@@ -2994,21 +2998,65 @@ test "Latin mark anchors and capital substitutions match HarfBuzz without fallba
     }
 }
 
-test "endless mark stacks and singleton marks reject the whole run" {
+test "characters that composition never makes match HarfBuzz" {
+    var actual: [64]Glyph = undefined;
+    var expected: [64]Glyph = undefined;
+    for ([_][]const u8{
+        "dejavu/DejaVuSans.ttf",
+        "jetbrains-mono/JetBrainsMono-Regular.ttf",
+        "noto/NotoSans-Regular.ttf",
+        "noto/NotoSansHebrew-Regular.ttf",
+    }) |name| {
+        const bytes = try readFont(name);
+        defer testing.allocator.free(bytes);
+        var shaper = try init(bytes, 0);
+        defer shaper.deinit(testing.allocator);
+        var reference = try Reference.open(bytes, 0, &.{});
+        defer reference.deinit();
+        const hebrew = std.mem.find(u8, name, "Hebrew") != null;
+        for ([_][]const u8{
+            // Marks alone in a stack, before and after others, and as a pair.
+            "a\u{340}b\u{341}",
+            "α\u{343}ι\u{344}",
+            "a\u{323}\u{344}\u{327}",
+            // From resvg's zalgo.svg.
+            "l\u{368}\u{357}\u{30d}\u{340}\u{30d}\u{314}\u{340}g\u{327}\u{354}",
+            // Letters that repeat others, with a mark and without.
+            "\u{1f71}\u{345}\u{1fd3}\u{323}\u{2126}\u{301}",
+            "\u{212a}\u{327}\u{212b}\u{301}",
+            "\u{1f71}\u{2126}\u{212b}\u{37e}\u{387}\u{1fef}",
+            "\u{37e}\u{301}",
+            "\u{f900}\u{2f800}",
+            // A selector keeps the character as it is.
+            "\u{1f71}\u{fe00}\u{212a}\u{fe00}",
+            // Letters with points, which HarfBuzz takes apart.
+            "\u{fb2c}\u{5b8}\u{fb4b}\u{fb1d}",
+        }) |text| {
+            errdefer std.debug.print("{s} {s}\n", .{ name, text });
+            var it = (try Utf8View.init(text)).iterator();
+            while (it.i < text.len) {
+                const start = it.i;
+                const run: Run = .next(&it, 32);
+                if (run.script == .Hebrew and !hebrew) continue;
+                const range: Range = .{ .start = start, .end = it.i };
+                const want = try reference.shapeRange(text, range, run, &expected);
+                const got = try shaper.shapeRange(testing.allocator, text, range, run, &actual);
+                try testing.expectEqualSlices(Glyph, want, got);
+            }
+        }
+    }
+}
+
+test "endless mark stacks reject the whole run" {
     const bytes = try testFont();
     defer testing.allocator.free(bytes);
     var actual: [16]Glyph = undefined;
-    for ([_][]const u8{
-        endless,
-        "e\u{340}",
-    }) |text| {
-        var shaper = try init(bytes, 0);
-        defer shaper.deinit(testing.allocator);
-        try testing.expectError(
-            error.UnsupportedShaping,
-            shaper.shape(testing.allocator, text, 16, &actual),
-        );
-    }
+    var shaper = try init(bytes, 0);
+    defer shaper.deinit(testing.allocator);
+    try testing.expectError(
+        error.UnsupportedShaping,
+        shaper.shape(testing.allocator, endless, 16, &actual),
+    );
 }
 
 test "exhausted rules leave ASCII drawable and defer other text to the caller" {
