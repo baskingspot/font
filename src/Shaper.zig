@@ -1658,6 +1658,8 @@ pub const Run = struct {
     }
 
     /// Leading neutrals join the first strong script, later ones the preceding script.
+    /// Reads valid UTF-8 up to one grapheme past the run, so taking every run of a
+    /// text takes linear time.
     pub fn next(it: *std.unicode.Utf8Iterator, ppem: u16) Run {
         const bytes = it.bytes[it.i..];
         var scripts: ot.script.Iterator = .{ .clusters = .init(bytes) };
