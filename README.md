@@ -38,7 +38,7 @@ Advances and offsets are in 26.6 pixels, and outlines are in font units with y u
 
 Not implemented:
 
-- Font fallback, line breaking, and mixed directions. A caller splits text into runs. A missing character maps to glyph 0, and a missing symbol from U+219A to U+22ED returns `error.UnsupportedShaping`.
+- Font fallback, line breaking, and mixed directions. A caller splits text into runs. A missing character can map to glyph 0 or return `error.UnsupportedShaping` for the run, so a fallback path must handle both.
 - Rasterizing. [raster](https://github.com/baskingspot/raster) fills outlines.
 - Hinting, vertical text, and Graphite or Apple layout tables.
 - Finding installed fonts, or reading files.

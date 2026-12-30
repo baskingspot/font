@@ -112,9 +112,9 @@ The shaper does not reorder mixed directions or break lines. Order the runs and 
 
 ## Handle missing glyphs
 
-`Face.glyphIndex` returns 0 for a character the face lacks, and `shape` draws that character with glyph 0 and its advance. A missing character keeps the advance of `.notdef` or a named space, so the pen still moves. A glyph with id 0 can also mark a cluster that the shaper refused.
+`Face.glyphIndex` returns 0 for a character the face lacks. When the shaper maps a missing character to glyph 0, the glyph keeps the advance of `.notdef` or a named space, so the pen still moves. A glyph with id 0 can also mark a cluster that the shaper refused.
 
-Some missing characters are refused for the whole run. A missing symbol from U+219A to U+22ED, such as ⇒ or ∈, returns `error.UnsupportedShaping`. A fallback path handles both glyph 0 and `error.UnsupportedShaping`.
+`shape` makes no blanket guarantee about a character the face lacks. It can map the missing character to glyph 0, or return `error.UnsupportedShaping` for the whole run. A fallback path must handle both glyph 0 and `error.UnsupportedShaping`.
 
 ```zig
 const missing = try shaper.missingGlyph(0, 16);
@@ -122,7 +122,7 @@ const missing = try shaper.missingGlyph(0, 16);
 
 `missingGlyph(cluster, ppem)` builds a glyph with id 0, the given cluster offset, and the `.notdef` advance for a cluster that no face can shape. Use it when a caller marks a fallback or an elision.
 
-A refused run returns `error.UnsupportedShaping` instead of wrong glyphs. The caller can try another face, retry in ASCII, or mark the fallback.
+For a refused run, the caller can try another face, retry in ASCII, or mark the fallback.
 
 # Styles and languages
 
@@ -332,7 +332,7 @@ The package refuses input it cannot draw instead of approximating. Shaping error
 
 - Script support covers Latin, Greek, Cyrillic, Arabic, Hebrew, Thai, Lao, nine Indian scripts, Khmer, Burmese, about 60 scripts from Sinhala to Tibetan, and about 70 plain scripts that need no reordering.
 - The unit tests compare glyphs, clusters, advances, and offsets with HarfBuzz 15.2.0. They cover 24 of the 66 scripts in the universal engine. A variable advance can differ by one font unit at some axis positions.
-- A missing character maps to glyph 0. A missing symbol from U+219A to U+22ED, such as ⇒ or ∈, returns `error.UnsupportedShaping` for the run.
+- A missing character can map to glyph 0 or return `error.UnsupportedShaping` for the run. The shaper makes no blanket guarantee, so fallback must handle both.
 - Unsupported scripts and scripts whose only layout rules are Graphite or Apple tables return `error.UnsupportedShaping`. Rare script rules that were not compared with HarfBuzz are refused.
 - Shaping bounds substitution and positioning work per run. A run that exceeds the work budget, nested lookup depth, or rule length returns `error.UnsupportedShaping`. Printable ASCII retries nominal glyphs without ligatures and kerning.
 - Font fallback, line breaking, mixed directions, rasterizing, hinting, vertical text, and font discovery are the caller's job. No function reads a font file.
