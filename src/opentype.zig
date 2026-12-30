@@ -3,6 +3,7 @@
 //! CFF1 shaping uses sfnt metrics; cubic outlines live in cff.zig.
 
 const std = @import("std");
+const assert = std.debug.assert;
 const mem = std.mem;
 const testing = std.testing;
 const validScalar = std.unicode.utf8ValidCodepoint;
@@ -677,8 +678,8 @@ fn simple(bytes: []const u8, contours: usize, scratch: []Point) Error!usize {
         }
         i += run.count;
     }
-    std.debug.assert(xs.len == 0);
-    std.debug.assert(ys.len == 0);
+    assert(xs.len == 0);
+    assert(ys.len == 0);
     var start: usize = 0;
     for (0..contours) |j| {
         const end: usize = try read(u16, ends, 2 * j);

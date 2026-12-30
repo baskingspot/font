@@ -135,19 +135,35 @@ pub const Store = struct {
 
 /// Metric deltas in fractional font units, including at implicit defaults.
 pub const Mvar = struct {
-    ascender: f32 = 0,
-    descender: f32 = 0,
-    line_gap: f32 = 0,
-    underline_position: f32 = 0,
-    underline_thickness: f32 = 0,
-    strikeout_position: f32 = 0,
-    strikeout_thickness: f32 = 0,
-    x_height: f32 = 0,
-    cap_height: f32 = 0,
-    subscript_x: f32 = 0,
-    subscript_y: f32 = 0,
-    superscript_x: f32 = 0,
-    superscript_y: f32 = 0,
+    ascender: f32,
+    descender: f32,
+    line_gap: f32,
+    underline_position: f32,
+    underline_thickness: f32,
+    strikeout_position: f32,
+    strikeout_thickness: f32,
+    x_height: f32,
+    cap_height: f32,
+    subscript_x: f32,
+    subscript_y: f32,
+    superscript_x: f32,
+    superscript_y: f32,
+
+    pub const zero: Mvar = .{
+        .ascender = 0,
+        .descender = 0,
+        .line_gap = 0,
+        .underline_position = 0,
+        .underline_thickness = 0,
+        .strikeout_position = 0,
+        .strikeout_thickness = 0,
+        .x_height = 0,
+        .cap_height = 0,
+        .subscript_x = 0,
+        .subscript_y = 0,
+        .superscript_x = 0,
+        .superscript_y = 0,
+    };
 
     /// Resolve the first three only, so that damage to the others can't matter.
     pub fn init(bytes: []const u8, coords: []const i16) !Mvar {
@@ -167,12 +183,12 @@ pub const Mvar = struct {
         if (count > 256) return error.LayoutTooComplex;
         const end = 12 + stride * count;
         if (stride < 8 or end > bytes.len) return error.InvalidFont;
-        if (count == 0) return .{};
+        if (count == 0) return .zero;
         if (offset < end or offset >= bytes.len) return error.InvalidFont;
 
         // Many fonts vary only unrelated metrics. Don't evaluate their stores.
         var store: ?Store = null;
-        var result: Mvar = .{};
+        var result: Mvar = .zero;
         var previous: u32 = 0;
         for (0..count) |i| {
             const record = bytes[12 + i * stride ..];
@@ -276,8 +292,11 @@ test "MVAR selects horizontal rows by tag, skips extensions and preserves fracti
         error.InvalidFont,
         Mvar.init(bytes[0..n], coords),
     );
-    try testing.expectEqual(Mvar{}, try Mvar.init(&bytes, &.{0}));
-    const expected: Mvar = .{ .ascender = 100.5, .descender = -2.5, .line_gap = 1.5 };
+    try testing.expectEqual(Mvar.zero, try Mvar.init(&bytes, &.{0}));
+    var expected: Mvar = .zero;
+    expected.ascender = 100.5;
+    expected.descender = -2.5;
+    expected.line_gap = 1.5;
     try testing.expectEqual(expected, try Mvar.init(&bytes, coords));
     try testing.expectError(error.InvalidFont, Mvar.init(&bytes, &.{}));
     for ([_]usize{ 7, 11, 17, 19, 23 }, [_]u8{ 7, 51, 2, 3, 'a' }) |field, value| {

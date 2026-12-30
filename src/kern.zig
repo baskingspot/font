@@ -102,8 +102,9 @@ fn expect(
     var glyphs: [4]Glyph = undefined;
     var positions: [4]gpos.Position = undefined;
     for (glyphs[0..ids.len], positions[0..ids.len], ids) |*glyph, *position, id| {
-        glyph.* = .{ .id = id, .cluster = 0, .props = .{ .mark = id == 9 } };
-        position.* = .{ .x_advance = 100 };
+        glyph.* = Glyph.init(0, id);
+        glyph.props.mark = id == 9;
+        position.* = gpos.Position.init(100);
     }
     try apply(words, glyphs[0..ids.len], positions[0..ids.len], 1, direction);
     for (expected, positions[0..ids.len]) |want, position| {

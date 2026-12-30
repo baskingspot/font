@@ -29,14 +29,14 @@ pub const Matcher = struct {
     definitions: layout.Definitions,
     stage: layout.Stage,
     budget: usize,
-    depth: u8 = 0,
-    flags: u16 = 0,
-    set: ?[]const u8 = null,
-    mask: u16 = 0,
-    value: u8 = 1,
-    past: layout.Feature.Past = .{},
+    depth: u8,
+    flags: u16,
+    set: ?[]const u8,
+    mask: u16,
+    value: u8,
+    past: layout.Feature.Past,
     /// The only syllable that a rule may look at, if any.
-    syllable: Syllable = .none,
+    syllable: Syllable,
 
     pub fn init(
         stage: layout.Stage,
@@ -50,6 +50,13 @@ pub const Matcher = struct {
             .definitions = definitions,
             .stage = stage,
             .budget = layout.workBudget(run.len),
+            .depth = 0,
+            .flags = 0,
+            .set = null,
+            .mask = 0,
+            .value = 1,
+            .past = .{},
+            .syllable = .none,
         };
     }
 
@@ -258,8 +265,12 @@ fn classOf(definitions: []const u8, id: u16) Error!u16 {
 
 /// The glyphs that one part of a rule names, as big-endian words.
 pub const Values = struct {
-    bytes: []const u8 = &.{},
-    table: []const u8 = &.{},
+    bytes: []const u8,
+    table: []const u8,
+
+    pub fn init(bytes: []const u8, table: []const u8) Values {
+        return .{ .bytes = bytes, .table = table };
+    }
 
     inline fn count(self: Values) usize {
         return self.bytes.len / 2;
@@ -325,9 +336,9 @@ fn parseRule(
     const ahead = if (chained) try reader.take(2 * @as(usize, try reader.word())) else &.{};
     const actions = if (chained) try reader.word() else plain;
     return .{
-        .back = .{ .bytes = back, .table = tables.back },
-        .input = .{ .bytes = input, .table = tables.input },
-        .ahead = .{ .bytes = ahead, .table = tables.ahead },
+        .back = .init(back, tables.back),
+        .input = .init(input, tables.input),
+        .ahead = .init(ahead, tables.ahead),
         .records = try reader.take(4 * @as(usize, actions)),
     };
 }

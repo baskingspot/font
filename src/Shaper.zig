@@ -1,6 +1,9 @@
 //! One horizontal run at a time. The caller owns run segmentation and bidi ordering.
 
 const std = @import("std");
+const assert = std.debug.assert;
+const print = std.debug.print;
+const Io = std.Io;
 const maxInt = std.math.maxInt;
 const Allocator = std.mem.Allocator;
 const readInt = std.mem.readInt;
@@ -26,23 +29,23 @@ gpos: ?ot.layout.Table,
 gdef: ?[]const u8,
 kern: ?[]const u8,
 /// The font also has Graphite or Apple rules, which we don't read.
-other_rules: bool = false,
-hvar: ?deltas.Hvar = null,
-store: ?deltas.Store = null,
-mvar: deltas.Mvar = .{},
+other_rules: bool,
+hvar: ?deltas.Hvar,
+store: ?deltas.Store,
+mvar: deltas.Mvar,
 /// Set for a variable font with metrics that vary. unitMetrics reads the rest.
-mvar_table: ?[]const u8 = null,
-axes: usize = 0,
-normalized: [ot.variation.max_axes]i16 = undefined,
+mvar_table: ?[]const u8,
+axes: usize,
+normalized: [ot.variation.max_axes]i16,
 
-glyphs: std.ArrayList(Item) = .empty,
-joining: std.ArrayList(ot.arabic.Item) = .empty,
-parts: std.ArrayList(ot.indic.Part) = .empty,
-positions: std.ArrayList(ot.gpos.Position) = .empty,
+glyphs: std.ArrayList(Item),
+joining: std.ArrayList(ot.arabic.Item),
+parts: std.ArrayList(ot.indic.Part),
+positions: std.ArrayList(ot.gpos.Position),
 // One line can mix kanji, both kana, Latin, digits and a second alphabet. Each
 // plan allocates about 100 bytes per lookup on first use.
-plans: [8]?*Plan = @splat(null),
-next_plan: u3 = 0,
+plans: [8]?*Plan,
+next_plan: u3,
 
 const Item = ot.buffer.Glyph;
 const Feature = ot.layout.Feature;
@@ -164,13 +167,15 @@ fn arabicDefaults(
 
 /// One of a font's optional features for a whole run. Zero turns it off. For
 /// a feature with several forms, choose one of them from one.
+// ast-grep-ignore: public-struct-field-default -- options bag: feature setting
 pub const Setting = struct { tag: [4]u8, value: u8 = 1 };
 
 /// Choices that text leaves open. The default adds no work.
+// ast-grep-ignore: public-struct-field-default -- options bag: shaping choices
 pub const Style = struct {
     /// Borrowed while shaping. The last setting of a feature wins.
     features: []const Setting = &.{},
-    language: Language = .{},
+    language: Language = .empty,
 
     /// More features than a run can set.
     pub const features_max = 16;
@@ -411,6 +416,19 @@ pub fn initWithAxes(bytes: []const u8, index: u32, axes: []const Axis) !Shaper {
         .gpos = null,
         .gdef = try optional(&face, "GDEF"),
         .kern = kern,
+        .other_rules = false,
+        .hvar = null,
+        .store = null,
+        .mvar = .zero,
+        .mvar_table = null,
+        .axes = 0,
+        .normalized = undefined,
+        .glyphs = .empty,
+        .joining = .empty,
+        .parts = .empty,
+        .positions = .empty,
+        .plans = @splat(null),
+        .next_plan = 0,
     };
     for ([_]*const [4]u8{ "Silf", "morx", "mort", "kerx" }) |tag| {
         if (try optional(&face, tag) != null) result.other_rules = true;
@@ -641,8 +659,8 @@ pub fn shapeRange(
     run: Run,
     out: []Glyph,
 ) ![]const Glyph {
-    std.debug.assert(range.start <= range.end);
-    std.debug.assert(range.end <= text.len);
+    assert(range.start <= range.end);
+    assert(range.end <= text.len);
     if (run.ppem == 0) return error.InvalidPpem;
     if (text.len > maxInt(c_int)) return error.TextTooLong;
     if (run.style.features.len > Style.features_max) return error.TooManyFeatures;
@@ -1000,11 +1018,8 @@ fn mapGlyphs(self: *Shaper, gpa: Allocator, bytes: []const u8, run: Run) !Mappin
             if (check_clusters and !holds and it.i < segment.graphemeEnd(bytes, offset) and
                 Item.Kind.of(scalarAt(bytes, it.i)) == null) return error.UnsupportedLayout;
             sequences = sequences or continues(scalar);
-            glyphs[count] = .{
-                .id = try face.glyphIndex(scalar),
-                .cluster = cluster,
-                .kind = kind,
-            };
+            glyphs[count] = Item.init(cluster, try face.glyphIndex(scalar));
+            glyphs[count].kind = kind;
             count += 1;
             if (backwards and isSelector(scalar)) extendCluster(
                 glyphs[0..count],
@@ -1086,7 +1101,7 @@ fn mapGlyphs(self: *Shaper, gpa: Allocator, bytes: []const u8, run: Run) !Mappin
         };
         if (isSkinTone(scalar)) sequences = true;
         if (scalar == 0x2044) fractions = true;
-        glyphs[count] = .{ .id = id, .cluster = cluster };
+        glyphs[count] = Item.init(cluster, id);
         if (scalar >= 128) {
             if (id != 0) glyphs[count].kind = try Space.kindOf(face, scalar);
             glyphs[count].props.mark = ot.script.isMark(scalar);
@@ -1138,14 +1153,11 @@ fn mapSyllables(self: *Shaper, gpa: Allocator, bytes: []const u8, run: Run) !Map
             break :copy if (copy != 0) copy else try nominal(face, part.scalar);
         } else try nominal(face, part.scalar);
         const kind = Item.Kind.of(part.scalar);
-        glyph.* = .{
-            .id = id,
-            .cluster = part.cluster,
-            .mask = mask,
-            .kind = kind orelse if (id != 0) try Space.kindOf(face, part.scalar) else .visible,
-            .category = part.property.category,
-            .place = part.property.place,
-        };
+        glyph.* = Item.init(part.cluster, id);
+        glyph.mask = mask;
+        glyph.kind = kind orelse if (id != 0) try Space.kindOf(face, part.scalar) else .visible;
+        glyph.category = part.property.category;
+        glyph.place = part.property.place;
         glyph.props.word = part.property.word;
         glyph.props.mark = part.property.nonspacing and kind == null;
         fractions = fractions or part.scalar == 0x2044;
@@ -1229,12 +1241,10 @@ fn mapMarks(
 fn mapPart(part: ot.normalize.Part, offset: u32) Item {
     // Rules look past a grapheme joiner, unless marks can't move past it.
     const joiner = part.scalar == 0x34f;
-    return .{
-        .id = part.id,
-        .cluster = offset,
-        .kind = if (!joiner) .visible else if (part.blocks) .barrier else .skipped,
-        .props = .{ .mark = !joiner and ot.script.isMark(part.scalar) },
-    };
+    var glyph: Item = .init(offset, part.id);
+    glyph.kind = if (!joiner) .visible else if (part.blocks) .barrier else .skipped;
+    glyph.props = .{ .mark = !joiner and ot.script.isMark(part.scalar) };
+    return glyph;
 }
 
 fn mapLatin(
@@ -1251,8 +1261,8 @@ fn mapLatin(
     const pair = base < 128 and mark != 0 and peek.i == peek.bytes.len;
     // Thai and Lao spacing vowels keep their own advance, even as .notdef.
     if (pair and (mark == 0xe33 or mark == 0xeb3)) {
-        out[0] = .{ .id = try face.glyphIndex(base), .cluster = offset };
-        out[1] = .{ .id = try face.glyphIndex(mark), .cluster = @intCast(it.i) };
+        out[0] = .init(offset, try face.glyphIndex(base));
+        out[1] = .init(@intCast(it.i), try face.glyphIndex(mark));
         return .{ .glyphs = out[0..2] };
     }
     // Preserve non-composing pairs even when reshaping a line break.
@@ -1262,8 +1272,8 @@ fn mapLatin(
         else => false,
     };
     const parts = if (separate) blk: {
-        cluster[0] = .{ .scalar = base, .id = try face.glyphIndex(base), .class = 0 };
-        cluster[1] = .{ .scalar = mark, .id = try face.glyphIndex(mark), .class = 0 };
+        cluster[0] = ot.normalize.Part.init(base, try face.glyphIndex(base), 0);
+        cluster[1] = ot.normalize.Part.init(mark, try face.glyphIndex(mark), 0);
         it.* = peek;
         break :blk cluster[0..2];
     } else try ot.normalize.mapCluster(face, .canonical, base, it, &cluster);
@@ -1349,7 +1359,8 @@ fn mapSequence(face: *const ot.Face, bytes: []const u8, offset: usize, out: []It
         face,
         first,
     ) else .visible;
-    out[0] = .{ .id = id, .cluster = @intCast(offset), .kind = space };
+    out[0] = .init(@intCast(offset), id);
+    out[0].kind = space;
     var previous = first;
     var count: usize = 1;
     while (it.i < bytes.len) {
@@ -1365,11 +1376,8 @@ fn mapSequence(face: *const ot.Face, bytes: []const u8, offset: usize, out: []It
         const kind = Item.Kind.of(scalar);
         const joins = scalar == 0x20e3 or isVoicing(scalar) or pictograph(scalar);
         if (kind == null and !joins) return error.UnsupportedLayout;
-        out[count] = .{
-            .id = try face.glyphIndex(scalar),
-            .cluster = @intCast(start),
-            .kind = kind orelse .visible,
-        };
+        out[count] = .init(@intCast(start), try face.glyphIndex(scalar));
+        out[count].kind = kind orelse .visible;
         count += 1;
         previous = scalar;
     }
@@ -1584,11 +1592,11 @@ fn position(
     const positions = self.positions.items;
     for (glyphs, positions) |glyph, *pos| {
         const own = ot.gpos.scaled(try self.nominalAdvance(glyph.id), scale);
-        pos.* = .{ .x_advance = if (Space.of(glyph.kind)) |space| try space.width(
+        pos.* = ot.gpos.Position.init(if (Space.of(glyph.kind)) |space| try space.width(
             self,
             run.ppem,
             own,
-        ) else own };
+        ) else own);
         if (zero_width == .before_rules and glyph.props.mark) {
             if (gpos == null and direction == .ltr) pos.x_offset -= pos.x_advance;
             pos.x_advance = 0;
@@ -1653,7 +1661,7 @@ pub const Run = struct {
     complex: bool,
     direction: Direction,
     ppem: u16,
-    style: Style = .{},
+    style: Style,
 
     // Neutral text has no right-to-left forms. Like HarfBuzz, shape it from
     // the end of the text in visual order. Clusters count bytes from the end
@@ -1676,6 +1684,7 @@ pub const Run = struct {
             // Script-only default. BidiLayout overrides this with the embedding level.
             .direction = .of(run.script),
             .ppem = ppem,
+            .style = .{},
         };
     }
 };
@@ -1747,7 +1756,7 @@ const Reference = if (builtin.is_test) struct {
             @field(api, name) = @extern(@FieldType(Api, name), .{ .name = name });
         }
         if (api.hb_version_atleast(15, 2, 0) == 0) {
-            std.debug.print(
+            print(
                 "The tests need HarfBuzz 15.2.0 or later. nix/harfbuzz.nix builds it.\n",
                 .{},
             );
@@ -1972,10 +1981,10 @@ const Reference = if (builtin.is_test) struct {
 /// TEST_FONTS to use other copies.
 fn readFont(name: []const u8) ![]u8 {
     const root = testing.environ.getPosix("TEST_FONTS") orelse "/usr/share/fonts/truetype";
-    const dir = try std.Io.Dir.cwd().openDir(testing.io, root, .{});
+    const dir = try Io.Dir.cwd().openDir(testing.io, root, .{});
     defer dir.close(testing.io);
     return dir.readFileAlloc(testing.io, name, testing.allocator, .limited(32 << 20)) catch |err| {
-        std.debug.print("cannot read {s}/{s}\n", .{ root, name });
+        print("cannot read {s}/{s}\n", .{ root, name });
         return err;
     };
 }
@@ -2315,7 +2324,13 @@ test "Thai, Lao and Khmer ignore an old kern table" {
     var actual: [2]Glyph = undefined;
     for ([_]Script{ .Latin, .Thai, .Lao, .Khmer }) |script| {
         const kerns = script == .Latin;
-        const run: Run = .{ .script = script, .direction = .ltr, .complex = false, .ppem = 64 };
+        const run: Run = .{
+            .script = script,
+            .direction = .ltr,
+            .complex = false,
+            .ppem = 64,
+            .style = .{},
+        };
         const want = try reference.shapeRange("-T", .{ .start = 0, .end = 2 }, run, &expected);
         try testing.expectEqual(kerns, want[1].x_offset != 0);
         try testing.expectEqualSlices(
@@ -2666,6 +2681,7 @@ test "a font without a kind of space gets one of the right width" {
             .direction = direction,
             .complex = false,
             .ppem = 13,
+            .style = .{},
         };
         const want = try reference.shapeRange(
             text,
@@ -2751,6 +2767,7 @@ test "mirrors, isolates, missing marks and trailing joiners match HarfBuzz" {
             .direction = direction,
             .complex = false,
             .ppem = 16,
+            .style = .{},
         };
         const range: Range = .{ .start = 0, .end = punctuation.len };
         const want = try reference.shapeRange(punctuation, range, run, &expected);
@@ -2797,6 +2814,7 @@ fn expectRuns(
             .direction = direction,
             .complex = false,
             .ppem = 16,
+            .style = .{},
         };
         const found = for (try shaper.shapeRun(testing.allocator, input, run, &actual)) |glyph| {
             if (glyph.id == x) break true;
@@ -2811,6 +2829,7 @@ fn expectRuns(
             .direction = direction,
             .complex = false,
             .ppem = 16,
+            .style = .{},
         };
         const want = try reference.shapeRange(
             input,
@@ -2870,12 +2889,13 @@ test "marks that set a direction are invisible in every script" {
         var expected: [32]Glyph = undefined;
         var actual: [32]Glyph = undefined;
         for (texts) |text| {
-            errdefer std.debug.print("{s} {f}\n", .{ name, std.ascii.hexEscape(text, .lower) });
+            errdefer print("{s} {f}\n", .{ name, std.ascii.hexEscape(text, .lower) });
             const run: Run = .{
                 .script = script,
                 .direction = direction,
                 .complex = script != .Common,
                 .ppem = 16,
+                .style = .{},
             };
             const want = try reference.shapeRange(
                 text,
@@ -3311,7 +3331,7 @@ test "characters that composition never makes match HarfBuzz" {
             // Letters with points, which HarfBuzz takes apart.
             "\u{fb2c}\u{5b8}\u{fb4b}\u{fb1d}",
         }) |text| {
-            errdefer std.debug.print("{s} {s}\n", .{ name, text });
+            errdefer print("{s} {s}\n", .{ name, text });
             var it = (try Utf8View.init(text)).iterator();
             while (it.i < text.len) {
                 const start = it.i;
@@ -3354,7 +3374,7 @@ test "symbols hold marks like in HarfBuzz" {
             // Notes come apart into a head and a stem, which is no ordinary mark.
             "\u{1d15e}\u{1d161}\u{301}\u{1d1bf}\u{1d167}",
         }) |text| {
-            errdefer std.debug.print("{s} {s}\n", .{ name, text });
+            errdefer print("{s} {s}\n", .{ name, text });
             const want = try reference.shape(text, 32, &expected);
             const got = try shaper.shape(testing.allocator, text, 32, &actual);
             try testing.expectEqualSlices(Glyph, want, got);
@@ -3495,7 +3515,7 @@ test "simple scripts match HarfBuzz, and contextual alternates pass over jamo" {
     const text = "a한\u{1100}";
     const results = [_][3]u16{ .{ a + 1, 1, 1 }, .{ a + 1, 1, 0 } };
     for ([_]Script{ .Latin, .Hangul }, results) |script, ids| {
-        for ([_][]const Setting{ &.{}, &.{.{ .tag = "calt".* }} }) |settings| {
+        for ([_][]const Setting{ &.{}, &.{.{ .tag = "calt".*, .value = 1 }} }) |settings| {
             const run: Run = .{
                 .script = script,
                 .direction = .ltr,
@@ -3585,7 +3605,13 @@ test "right-to-left text mirrors brackets once and leaves the rest to the font" 
     const text = "(≈[≠<≤";
     var actual: [8]Glyph = undefined;
     var expected: [8]Glyph = undefined;
-    const run: Run = .{ .script = .Common, .direction = .rtl, .complex = false, .ppem = 16 };
+    const run: Run = .{
+        .script = .Common,
+        .direction = .rtl,
+        .complex = false,
+        .ppem = 16,
+        .style = .{},
+    };
     const result = try shaper.shapeRun(testing.allocator, text, run, &actual);
     // The font has its own mirror image of "≈".
     try testing.expect(result[4].id != try shaper.face.glyphIndex(0x2248));
@@ -3605,7 +3631,13 @@ test "symbols of every kind draw between right-to-left letters like in HarfBuzz"
     var actual: [32]Glyph = undefined;
     const text = "⬅⏏⁉①∈√∛⟦⊂«⅓☎\u{fe0e}ʹ－";
     for ([_]Script{ .Hebrew, .Common }) |script| {
-        const run: Run = .{ .script = script, .direction = .rtl, .complex = false, .ppem = 16 };
+        const run: Run = .{
+            .script = script,
+            .direction = .rtl,
+            .complex = false,
+            .ppem = 16,
+            .style = .{},
+        };
         const got = try shaper.shapeRun(testing.allocator, text, run, &actual);
         const want = try reference.shapeRange(
             text,
@@ -3629,7 +3661,13 @@ test "right-to-left text keeps a character whose mirror image is missing" {
     var reference = try Reference.open(&bytes, 0, &.{});
     defer reference.deinit();
     for ([_]Script{ .Hebrew, .Common }) |script| {
-        const run: Run = .{ .script = script, .direction = .rtl, .complex = false, .ppem = 13 };
+        const run: Run = .{
+            .script = script,
+            .direction = .rtl,
+            .complex = false,
+            .ppem = 13,
+            .style = .{},
+        };
         for ("()") |byte| {
             var actual: [1]Glyph = undefined;
             var expected: [1]Glyph = undefined;
@@ -3696,7 +3734,13 @@ test "settings and languages choose a font's other forms, for one run at a time"
         try testing.expectEqualSlices(Glyph, want, result);
     }
     // A plan must not follow the caller's memory.
-    var run: Run = .{ .script = .Latin, .complex = false, .direction = .ltr, .ppem = 20 };
+    var run: Run = .{
+        .script = .Latin,
+        .complex = false,
+        .direction = .ltr,
+        .ppem = 20,
+        .style = .{},
+    };
     run.style.features = changing[0..1];
     _ = try shaper.shapeRun(testing.allocator, text, run, &actual);
     changing[0].value = 0;
@@ -4064,7 +4108,7 @@ test "scripts that reorder syllables match HarfBuzz in words, random text and bo
         },
     }) |case| {
         const name, const tag, const words, const letters = case;
-        errdefer std.debug.print("{s}\n", .{name});
+        errdefer print("{s}\n", .{name});
         var path: [96]u8 = undefined;
         const bytes = try readFont(try std.mem.print(&path, "noto/Noto{s}{s}-Regular.ttf", .{
             if (std.mem.eql(u8, name, "Tibetan")) "Serif" else "Sans",
@@ -4135,7 +4179,13 @@ test "Bengali vowels look different where a word starts, also after the text bef
     defer reference.deinit();
     var expected: [16]Glyph = undefined;
     var actual: [16]Glyph = undefined;
-    const run: Run = .{ .ppem = 32, .script = .Bengali, .complex = true, .direction = .ltr };
+    const run: Run = .{
+        .ppem = 32,
+        .script = .Bengali,
+        .complex = true,
+        .direction = .ltr,
+        .style = .{},
+    };
     const start = (try reference.shapeRange(
         "কে",
         .{ .start = 0, .end = 6 },
@@ -4247,7 +4297,7 @@ test "many scripts match HarfBuzz in random words" {
         .{ "TaiLe", 0x1950, 0x1974 },
     }) |case| {
         const name, const first, const last = case;
-        errdefer std.debug.print("{s}\n", .{name});
+        errdefer print("{s}\n", .{name});
         var path: [96]u8 = undefined;
         const bytes = try readFont(try std.mem.print(
             &path,
@@ -4285,7 +4335,7 @@ test "joined scripts match HarfBuzz wherever a run is cut" {
         "𞤀𞤣𞤤𞤢𞥄𞤥 𞤆𞤵\u{1e94a}𞤤",
         "ᠮᠣᠩᠭᠣᠯ ᠭ\u{180b}ᠠ᠋ᠷ\u{180e}ᠠ",
     }) |name, text| {
-        errdefer std.debug.print("{s}\n", .{name});
+        errdefer print("{s}\n", .{name});
         var path: [96]u8 = undefined;
         const bytes = try readFont(try std.mem.print(
             &path,
@@ -4307,7 +4357,7 @@ test "joined scripts match HarfBuzz wherever a run is cut" {
             var end = start;
             while (end < text.len) {
                 end = segment.graphemeEnd(text, end);
-                errdefer std.debug.print("{s}\n", .{text[start..end]});
+                errdefer print("{s}\n", .{text[start..end]});
                 const range: Range = .{ .start = start, .end = end };
                 const want = try reference.shapeRange(text, range, run, &expected);
                 try testing.expectEqualSlices(
@@ -4336,7 +4386,7 @@ test "Graphite and Apple tables change nothing unless a script has its only rule
         .{ "noto/NotoSansMyanmar-Regular", &.{}, &.{"မြန်မာ"} },
     }) |case| {
         const name, const simple, const complex = case;
-        errdefer std.debug.print("{s}\n", .{name});
+        errdefer print("{s}\n", .{name});
         var path: [96]u8 = undefined;
         const bytes = try readFont(try std.mem.print(&path, "{s}.ttf", .{name}));
         defer testing.allocator.free(bytes);
@@ -4385,7 +4435,7 @@ test "Graphite and Apple tables change nothing unless a script has its only rule
 }
 
 fn expectReference(shaper: *Shaper, reference: *Reference, text: []const u8) !void {
-    errdefer std.debug.print("{s} {x}\n", .{ text, text });
+    errdefer print("{s} {x}\n", .{ text, text });
     var expected: [128]Glyph = undefined;
     var actual: [128]Glyph = undefined;
     var it = Utf8View.initUnchecked(text).iterator();
@@ -4409,7 +4459,13 @@ test "Arabic ranges resolve joining only within HarfBuzz context" {
     defer shaper.deinit(testing.allocator);
     var reference = try Reference.open(bytes, 0, &.{});
     defer reference.deinit();
-    const run: Run = .{ .ppem = 32, .script = .Arabic, .complex = true, .direction = .rtl };
+    const run: Run = .{
+        .ppem = 32,
+        .script = .Arabic,
+        .complex = true,
+        .direction = .rtl,
+        .style = .{},
+    };
     var actual: [2]Glyph = undefined;
     var expected: [2]Glyph = undefined;
     const texts = [_][]const u8{ "ب.", "ب…", "ب“", "بگ", "ببَ", "بَب" };
@@ -4665,7 +4721,7 @@ test "a failed allocation leaks nothing, and shaping again gives the same glyphs
     defer control.deinit(testing.allocator);
     var failures: usize = 0;
     for ([_][]const u8{ "office e\u{301}", "سلام", "שלום" }) |text| {
-        errdefer std.debug.print("{s}, {d} failures\n", .{ text, failures });
+        errdefer print("{s}, {d} failures\n", .{ text, failures });
         const want = try control.shape(testing.allocator, text, 24, &expected);
         for (0..64) |index| {
             var failing: testing.FailingAllocator = .init(

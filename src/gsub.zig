@@ -1,6 +1,7 @@
 //! Applies GSUB rules to glyphs in logical order.
 
 const std = @import("std");
+const print = std.debug.print;
 const testing = std.testing;
 
 const Buffer = @import("buffer.zig").Buffer;
@@ -14,7 +15,7 @@ const Error = matcher.Error;
 /// Rewrite the run by every lookup in the plan. Rules can lengthen it as far
 /// as the storage behind the buffer allows. Discard the buffer on any error.
 pub fn apply(plan: *const layout.Plan, definitions: layout.Definitions, run: Buffer) Error!Buffer {
-    var host: Substituter = .{ .matcher = .init(.gsub, plan, definitions, run) };
+    var host: Substituter = .{ .matcher = .init(.gsub, plan, definitions, run), .random = 1 };
     try matcher.execute(&host, plan.entries);
     return host.matcher.run;
 }
@@ -36,7 +37,7 @@ pub fn classify(definitions: *const layout.Definitions, glyph: *Glyph) layout.Er
 /// Holds a run between stages, for scripts that move glyphs in the middle.
 pub const Substituter = struct {
     matcher: matcher.Matcher,
-    random: u32 = 1,
+    random: u32,
 
     pub fn begin(_: *Substituter) void {}
 
@@ -283,11 +284,8 @@ pub const Substituter = struct {
         const ahead: usize = try read(u16, table, 6 + 2 * back);
         const count_field = 8 + 2 * back + 2 * ahead;
         const id = try entry(table, count_field, index);
-        const before: matcher.Values = .{ .bytes = table[6..][0 .. 2 * back], .table = table };
-        const after: matcher.Values = .{
-            .bytes = table[8 + 2 * back ..][0 .. 2 * ahead],
-            .table = table,
-        };
+        const before: matcher.Values = .init(table[6..][0 .. 2 * back], table);
+        const after: matcher.Values = .init(table[8 + 2 * back ..][0 .. 2 * ahead], table);
         if (!try m.matchContext(.coverage, before, after, m.run.index + 1)) return false;
         try self.rename(m.run.current(), id);
         return true;
@@ -318,7 +316,7 @@ const testTable = layout.testTable;
 const testWords = layout.testWords;
 
 fn named(id: u16, cluster: u32) Glyph {
-    return .{ .id = id, .cluster = cluster };
+    return .init(cluster, id);
 }
 
 // Shape with the feature that every test table offers. Fail if a truncated
@@ -358,7 +356,7 @@ fn expect(
     var storage: [32]Glyph = undefined;
     for (input, 0..) |id, i| storage[i] = named(id, @intCast(i));
     const result = try substitute(bytes, gdef, &storage, input.len);
-    errdefer for (result) |glyph| std.debug.print("{d}@{d} ", .{ glyph.id, glyph.cluster });
+    errdefer for (result) |glyph| print("{d}@{d} ", .{ glyph.id, glyph.cluster });
     try testing.expectEqual(expected.len, result.len);
     for (expected, result) |want, glyph|
         try testing.expectEqual(want, [2]u32{ glyph.id, glyph.cluster });

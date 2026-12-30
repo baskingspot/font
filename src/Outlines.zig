@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const assert = std.debug.assert;
+const Io = std.Io;
 const isFinite = std.math.isFinite;
 const Allocator = std.mem.Allocator;
 const testing = std.testing;
@@ -16,7 +17,7 @@ const Outlines = @This();
 
 tables: Tables,
 /// Where the face stands on its variation axes.
-coords: variation.Coordinates = .{},
+coords: variation.Coordinates,
 
 pub const Tables = union(enum) { glyf: opentype.Font, cff: cff.Face };
 
@@ -29,7 +30,7 @@ const points_max = 1 << 18;
 /// values override earlier ones and the instance.
 pub fn init(bytes: []const u8, index: u32, axes: []const variation.Axis) !Outlines {
     for (axes) |axis| if (!isFinite(axis.value)) return error.InvalidAxis;
-    var coords: variation.Coordinates = .{};
+    var coords: variation.Coordinates = .empty;
     const tables: Tables = if (opentype.Font.initIndex(bytes, index & 0xffff)) |face|
         .{ .glyf = face }
     else |err| switch (err) {
@@ -104,7 +105,14 @@ pub const Outline = struct {
     pub const Curves = enum { quadratic, cubic };
 
     pub fn segments(self: Outline) Segments {
-        return .{ .rest = self.points, .curves = self.curves };
+        return .{
+            .rest = self.points,
+            .curves = self.curves,
+            .contour = &.{},
+            .start = undefined,
+            .control = null,
+            .state = .closed,
+        };
     }
 };
 
@@ -114,10 +122,10 @@ pub const Segments = struct {
     rest: []const Point,
     curves: Outline.Curves,
     /// What is left of the open contour.
-    contour: []const Point = &.{},
-    start: Vec = undefined,
-    control: ?Vec = null,
-    state: enum { closed, open } = .closed,
+    contour: []const Point,
+    start: Vec,
+    control: ?Vec,
+    state: enum { closed, open },
 
     // Painting calls this for each segment of each new glyph. A call costs CFF
     // text about 3%.
@@ -237,7 +245,7 @@ fn testFont(comptime tags: []const *const [4]u8, comptime tables: []const []cons
     const plain = opentype.Fixture.make();
     const count = std.mem.readInt(u16, plain[4..6], .big);
     const shift: u32 = @intCast(12 + 16 * (count + tables.len));
-    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    var out: Io.Writer.Allocating = .init(testing.allocator);
     errdefer out.deinit();
     const w = &out.writer;
     try w.writeAll(plain[0..4]);

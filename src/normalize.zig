@@ -3,6 +3,7 @@
 //! in property().
 
 const std = @import("std");
+const print = std.debug.print;
 const testing = std.testing;
 
 const normalize = @import("text").normalize;
@@ -122,7 +123,7 @@ fn decompose(
     const mark = second orelse return inner orelse base;
     // No letter in the table has more than three marks.
     const class = fontClass(normalize.combiningClass(mark));
-    marks[count.*] = .{ .scalar = mark, .class = class, .id = undefined };
+    marks[count.*] = Part.init(mark, undefined, class);
     count.* += 1;
     return inner orelse base;
 }
@@ -138,7 +139,11 @@ pub const Part = struct {
     /// mark that stays in place.
     class: u8,
     /// A grapheme joiner that keeps the marks around it out of order.
-    blocks: bool = false,
+    blocks: bool,
+
+    pub fn init(scalar: u21, id: u16, class: u8) Part {
+        return .{ .scalar = scalar, .id = id, .class = class, .blocks = false };
+    }
 
     fn before(_: void, a: Part, b: Part) bool {
         return a.class < b.class;
@@ -158,7 +163,7 @@ pub fn mapCluster(
     it: *std.unicode.Utf8Iterator,
     out: *Cluster,
 ) ![]Part {
-    out[0] = .{ .scalar = first, .id = undefined, .class = 0 };
+    out[0] = Part.init(first, undefined, 0);
     if (first >= ' ' and first <= '~' and (it.i == it.bytes.len or it.bytes[it.i] < 128)) {
         out[0].id = try font.glyphIndex(first);
         return out[0..1];
@@ -198,7 +203,7 @@ pub fn mapCluster(
             if (compose(out[starter].scalar, part.scalar)) |combined| {
                 const id = try font.glyphIndex(combined);
                 if (id != 0) {
-                    out[starter] = .{ .scalar = combined, .id = id, .class = 0 };
+                    out[starter] = Part.init(combined, id, 0);
                     continue;
                 }
             }
@@ -226,7 +231,7 @@ fn collect(font: anytype, order: Order, it: *std.unicode.Utf8Iterator, out: *Clu
     var len: usize = 1;
     if (order == .thai and isSaraAm(first)) {
         out[0].scalar = nikhahit(first);
-        out[1] = .{ .scalar = first - 1, .id = undefined, .class = 0 };
+        out[1] = Part.init(first - 1, undefined, 0);
         len = 2;
     }
     while (it.i < it.bytes.len and it.bytes[it.i] >= 128) {
@@ -245,8 +250,8 @@ fn collect(font: anytype, order: Order, it: *std.unicode.Utf8Iterator, out: *Clu
             var at = len;
             while (at > 0 and isAbove(out[at - 1].scalar)) at -= 1;
             @memmove(out[at + 1 .. len + 1], out[at..len]);
-            out[at] = .{ .scalar = nikhahit(scalar), .id = undefined, .class = 0 };
-            out[len + 1] = .{ .scalar = scalar - 1, .id = undefined, .class = 0 };
+            out[at] = Part.init(nikhahit(scalar), undefined, 0);
+            out[len + 1] = Part.init(scalar - 1, undefined, 0);
             len += 2;
         } else {
             var split: [4]Part = undefined;
@@ -257,7 +262,7 @@ fn collect(font: anytype, order: Order, it: *std.unicode.Utf8Iterator, out: *Clu
             else
                 scalar;
             if (len + count >= out.len) return error.UnsupportedLayout;
-            out[len] = .{ .scalar = mark, .id = undefined, .class = next.mark orelse 0 };
+            out[len] = Part.init(mark, undefined, next.mark orelse 0);
             @memcpy(out[len + 1 ..][0..count], split[0..count]);
             len += 1 + count;
         }
@@ -520,7 +525,7 @@ test "every character comes apart in the same steps as in HarfBuzz" {
     var count: usize = 0;
     for (0..0x110000) |i| {
         const scalar: u21 = @intCast(i);
-        errdefer std.debug.print("U+{X:0>4}\n", .{scalar});
+        errdefer print("U+{X:0>4}\n", .{scalar});
         var first: u32 = 0;
         var second: u32 = 0;
         const splits = hb_unicode_decompose(functions, scalar, &first, &second) != 0;

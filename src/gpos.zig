@@ -1,6 +1,7 @@
 //! Applies GPOS rules to a run in logical order.
 
 const std = @import("std");
+const assert = std.debug.assert;
 const testing = std.testing;
 
 const Glyph = @import("buffer.zig").Glyph;
@@ -14,14 +15,25 @@ const Error = matcher.Error;
 
 /// In 26.6 pixels, Y up. Fill in the nominal advances before positioning.
 pub const Position = struct {
-    x_advance: i32 = 0,
-    x_offset: i32 = 0,
-    y_offset: i32 = 0,
+    x_advance: i32,
+    x_offset: i32,
+    y_offset: i32,
     /// Distance to the glyph that carries this one, until `finish`.
-    parent: i32 = 0,
-    link: enum { none, mark, cursive } = .none,
+    parent: i32,
+    link: enum { none, mark, cursive },
+
+    pub fn init(x_advance: i32) Position {
+        return .{
+            .x_advance = x_advance,
+            .x_offset = 0,
+            .y_offset = 0,
+            .parent = 0,
+            .link = .none,
+        };
+    }
 };
 
+// ast-grep-ignore: public-struct-field-default -- options bag: positioning scale
 pub const Scale = struct {
     /// 26.6 pixels per design unit.
     factor: f32,
@@ -41,7 +53,7 @@ pub fn apply(
     scale: Scale,
     direction: Direction,
 ) Error!void {
-    std.debug.assert(glyphs.len == positions.len);
+    assert(glyphs.len == positions.len);
     if (!(scale.factor > 0 and scale.factor <= 128)) return error.UnsupportedLayout;
     var host: Positioner = .{
         .matcher = .init(.gpos, plan, definitions, .init(glyphs, glyphs.len)),
@@ -91,7 +103,7 @@ fn settle(
         self.y_offset = try sum(self.y_offset, positions[parent].y_offset);
         return;
     }
-    std.debug.assert(parent < i);
+    assert(parent < i);
     if (i - parent > budget.*) return error.LayoutTooComplex;
     budget.* -= i - parent;
     var x: i64 = @as(i64, self.x_offset) + positions[parent].x_offset;
@@ -516,10 +528,10 @@ fn hinted(values: []const u8, offset: usize, format: u16, ppem: u16) Error!f32 {
 /// Scale a 16-bit metric or adjustment. HarfBuzz truncates the multiplier
 /// to 16.16 before rounding each product, including negative adjustments.
 pub fn scaled(value: i32, scale: f32) i32 {
-    std.debug.assert(value >= -32768);
-    std.debug.assert(value <= 65535);
-    std.debug.assert(scale > 0);
-    std.debug.assert(scale <= 255);
+    assert(value >= -32768);
+    assert(value <= 65535);
+    assert(scale > 0);
+    assert(scale <= 255);
     const multiplier: i64 = @intFromFloat(scale * 65536);
     return @intCast((value * multiplier + 32768) >> 16);
 }
@@ -563,9 +575,9 @@ const Run = struct {
         const definitions: layout.Definitions = try .init(gdef);
         var self: Run = .{ .len = ids.len };
         for (ids, 0..) |id, i| {
-            self.glyphs[i] = .{ .id = id, .cluster = @intCast(i) };
+            self.glyphs[i] = .init(@intCast(i), id);
             try gsub.classify(&definitions, &self.glyphs[i]);
-            self.positions[i] = .{ .x_advance = 100 };
+            self.positions[i] = Position.init(100);
         }
         return self;
     }

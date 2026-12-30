@@ -1,6 +1,7 @@
 //! The run of glyphs that layout rules rewrite in place.
 
 const std = @import("std");
+const assert = std.debug.assert;
 const testing = std.testing;
 
 const Filter = @import("layout.zig").Filter;
@@ -10,22 +11,38 @@ pub const Glyph = struct {
     /// Byte offset of the first character the glyph stands for.
     cluster: u32,
     id: u16,
-    props: Props = .{},
+    props: Props,
     /// Mark attachment class from GDEF.
-    attachment: u8 = 0,
+    attachment: u8,
     /// Features that apply to this glyph alone. See layout.Feature.
-    mask: u16 = 0,
-    kind: Kind = .visible,
+    mask: u16,
+    kind: Kind,
     /// Glyphs that came from the same ligature share this number.
-    ligature: u8 = 0,
+    ligature: u8,
     /// For a ligature, how many letters it holds. For a mark on one, the
     /// letter it belongs to, from one. For an expansion, the part, from zero.
-    component: u8 = 0,
+    component: u8,
     /// The syllable it belongs to, in the scripts that order glyphs by syllable.
     /// They use the next two and `props.word` as well.
-    syllable: syllable.Syllable = .none,
-    category: syllable.Category = .other,
-    place: syllable.Place = .end,
+    syllable: syllable.Syllable,
+    category: syllable.Category,
+    place: syllable.Place,
+
+    pub fn init(cluster: u32, id: u16) Glyph {
+        return .{
+            .cluster = cluster,
+            .id = id,
+            .props = .{},
+            .attachment = 0,
+            .mask = 0,
+            .kind = .visible,
+            .ligature = 0,
+            .component = 0,
+            .syllable = .none,
+            .category = .other,
+            .place = .end,
+        };
+    }
 
     /// The glyph classes sit at the bits of the lookup flags that skip them.
     pub const Props = packed struct(u8) {
@@ -104,17 +121,25 @@ pub const Glyph = struct {
 pub const Buffer = struct {
     items: []Glyph,
     len: usize,
-    index: usize = 0,
-    out: usize = 0,
+    index: usize,
+    out: usize,
     /// Covers every glyph in the run, and possibly some that rules replaced.
-    seen: Filter = .{},
+    seen: Filter,
     /// Every feature bit that some glyph carries.
-    masks: u16 = 0,
-    ligatures: u8 = 0,
+    masks: u16,
+    ligatures: u8,
 
     pub fn init(items: []Glyph, len: usize) Buffer {
-        std.debug.assert(len <= items.len);
-        var self: Buffer = .{ .items = items, .len = len };
+        assert(len <= items.len);
+        var self: Buffer = .{
+            .items = items,
+            .len = len,
+            .index = 0,
+            .out = 0,
+            .seen = .empty,
+            .masks = 0,
+            .ligatures = 0,
+        };
         self.survey();
         return self;
     }
@@ -130,8 +155,8 @@ pub const Buffer = struct {
 
     /// The glyphs between passes.
     pub fn slice(self: *const Buffer) []Glyph {
-        std.debug.assert(self.index == 0);
-        std.debug.assert(self.out == 0);
+        assert(self.index == 0);
+        assert(self.out == 0);
         return self.items[0..self.len];
     }
 
@@ -183,7 +208,7 @@ pub const Buffer = struct {
 
     /// Continue from a position counted from the start of the output.
     pub fn moveTo(self: *Buffer, position: usize) void {
-        std.debug.assert(position <= self.total());
+        assert(position <= self.total());
         if (position >= self.out) {
             const count = position - self.out;
             if (self.out != self.index) {
@@ -206,7 +231,7 @@ pub const Buffer = struct {
 
     /// End a pass that read the whole run, and return to its start.
     pub fn finish(self: *Buffer) void {
-        std.debug.assert(self.index == self.len);
+        assert(self.index == self.len);
         self.len = self.out;
         self.index = 0;
         self.out = 0;
@@ -215,7 +240,7 @@ pub const Buffer = struct {
     /// Give glyphs in [start, end), and any that share a cluster with the
     /// first or last, the earliest cluster among them.
     pub fn merge(self: *Buffer, first: usize, last: usize) void {
-        std.debug.assert(first >= self.index);
+        assert(first >= self.index);
         if (last - first < 2) return;
         const items = self.items;
         var cluster = items[first].cluster;
@@ -276,7 +301,7 @@ test "a gap buffer edits, moves back and grows like two separate lists" {
         var done: usize = 0;
         var left: usize = count;
         for (storage[0..count], 0..) |*glyph, i| {
-            glyph.* = .{ .id = random.int(u16), .cluster = @intCast(i) };
+            glyph.* = Glyph.init(@intCast(i), random.int(u16));
             after[count - 1 - i] = glyph.id; // Reversed, so the next glyph is last.
         }
         var buffer: Buffer = .init(&storage, count);
@@ -290,7 +315,7 @@ test "a gap buffer edits, moves back and grows like two separate lists" {
                 },
                 1 => {
                     const id = random.int(u16);
-                    const result = buffer.insert(.{ .id = id, .cluster = 0 });
+                    const result = buffer.insert(Glyph.init(0, id));
                     if (done + left == storage.len) {
                         try testing.expectError(error.NoRoom, result);
                     } else {
@@ -333,7 +358,7 @@ test "a gap buffer edits, moves back and grows like two separate lists" {
 test "merging and deleting clusters keeps them in order" {
     var items: [6]Glyph = undefined;
     for (&items, [_]u32{ 0, 0, 3, 5, 5, 7 }) |*glyph, cluster|
-        glyph.* = .{ .id = 1, .cluster = cluster };
+        glyph.* = Glyph.init(cluster, 1);
     var buffer: Buffer = .init(&items, items.len);
     buffer.step();
     buffer.merge(1, 4); // The last glyph brings the rest of its cluster along.

@@ -16,13 +16,21 @@ pub const Error = error{ InvalidFont, InvalidFaceIndex, InvalidAxis, Unsupported
 /// Only the first count entries are meaningful, in fvar order. Design units
 /// are quantized to 16.16 for FreeType; normalized coordinates are F2DOT14.
 pub const Coordinates = struct {
-    count: usize = 0,
-    non_default: bool = false,
-    design: [max_axes]f32 = undefined,
-    normalized: [max_axes]i16 = undefined,
+    count: usize,
+    non_default: bool,
+    design: [max_axes]f32,
+    normalized: [max_axes]i16,
     // FreeType keeps 16.16 through avar and gvar. Rounding to HarfBuzz's
     // F2DOT14 here can move a narrow tuple all the way to its peak.
-    blend: [max_axes]i32 = undefined,
+    blend: [max_axes]i32,
+
+    pub const empty: Coordinates = .{
+        .count = 0,
+        .non_default = false,
+        .design = undefined,
+        .normalized = undefined,
+        .blend = undefined,
+    };
 };
 
 /// Pass coordinates resolved for this face. As with Face.outline, discard
@@ -67,7 +75,7 @@ pub fn resolveTables(
     const data = fvar orelse {
         if (avar != null) return error.InvalidFont;
         if (instance != 0) return error.InvalidFaceIndex;
-        return .{};
+        return .empty;
     };
     if (data.len < 16) return error.InvalidFont;
     if (read(u32, data, 0) != 0x10000) return error.UnsupportedVariation;
@@ -82,7 +90,8 @@ pub fn resolveTables(
     if (start + instances * stride > data.len) return error.InvalidFont;
     if (instance > instances) return error.InvalidFaceIndex;
 
-    var result: Coordinates = .{ .count = count };
+    var result: Coordinates = .empty;
+    result.count = count;
     const records = data[offset..start];
     for (0..count) |i| {
         const record = records[i * 20 ..];

@@ -21,12 +21,21 @@ pub const Stop = struct { offset: f32, color: Color };
 
 /// Column-vector matrix: x' = xx x + xy y + dx, y' = yx x + yy y + dy.
 pub const Affine = struct {
-    xx: f64 = 1,
-    yx: f64 = 0,
-    xy: f64 = 0,
-    yy: f64 = 1,
-    dx: f64 = 0,
-    dy: f64 = 0,
+    xx: f64,
+    yx: f64,
+    xy: f64,
+    yy: f64,
+    dx: f64,
+    dy: f64,
+
+    pub const identity: Affine = .{
+        .xx = 1,
+        .yx = 0,
+        .xy = 0,
+        .yy = 1,
+        .dx = 0,
+        .dy = 0,
+    };
 
     pub fn apply(m: Affine, p: Point) Point {
         return .{ m.xx * p[0] + m.xy * p[1] + m.dx, m.yx * p[0] + m.yy * p[1] + m.dy };
@@ -53,6 +62,8 @@ pub const Affine = struct {
             .yx = -m.yx * scale,
             .xy = -m.xy * scale,
             .yy = m.xx * scale,
+            .dx = 0,
+            .dy = 0,
         };
         const origin = linear.apply(.{ m.dx, m.dy });
         var result = linear;
@@ -134,14 +145,14 @@ pub const Table = struct {
     bytes: []const u8,
     palette: []const u8,
     glyph_count: u16,
-    records: []const u8 = &.{},
-    layers: []const u8 = &.{},
+    records: []const u8,
+    layers: []const u8,
     /// Version 1 lists start at these offsets. Zero means absent.
-    bases: usize = 0,
-    base_count: usize = 0,
-    list: usize = 0,
-    clips: usize = 0,
-    vary: ?struct { store: deltas.Store, map: ?deltas.IndexMap } = null,
+    bases: usize,
+    base_count: usize,
+    list: usize,
+    clips: usize,
+    vary: ?struct { store: deltas.Store, map: ?deltas.IndexMap },
 
     /// Borrows immutable font bytes. Coordinates are normalized F2DOT14, or
     /// empty at the default instance.
@@ -163,6 +174,13 @@ pub const Table = struct {
             .bytes = colr,
             .palette = try firstPalette(cpal),
             .glyph_count = glyph_count,
+            .records = &.{},
+            .layers = &.{},
+            .bases = 0,
+            .base_count = 0,
+            .list = 0,
+            .clips = 0,
+            .vary = null,
         };
         const records: usize = try read(u16, colr, 2);
         if (records != 0) result.records = try range(colr, try read(u32, colr, 4), records * 6);
@@ -427,22 +445,31 @@ pub const Table = struct {
             end + @as(usize, if (centered) 4 else 0),
             varied,
         );
-        if (kind == 14) return .{
-            .dx = try fields.get(i16, 4, 0),
-            .dy = try fields.get(i16, 6, 1),
-        };
+        if (kind == 14) {
+            var result: Affine = .identity;
+            result.dx = try fields.get(i16, 4, 0);
+            result.dy = try fields.get(i16, 6, 1);
+            return result;
+        }
         const x = try fields.unit(4, 0);
         const y = if (values == 2) try fields.unit(6, 1) else x;
-        const matrix: Affine = switch (kind) {
-            16, 18, 20, 22 => .{ .xx = x, .yy = y },
-            24, 26 => .{
-                .xx = @cos(x * math.pi),
-                .yx = @sin(x * math.pi),
-                .xy = -@sin(x * math.pi),
-                .yy = @cos(x * math.pi),
+        var matrix: Affine = .identity;
+        switch (kind) {
+            16, 18, 20, 22 => {
+                matrix.xx = x;
+                matrix.yy = y;
             },
-            else => .{ .xy = -@tan(x * math.pi), .yx = @tan(y * math.pi) },
-        };
+            24, 26 => {
+                matrix.xx = @cos(x * math.pi);
+                matrix.yx = @sin(x * math.pi);
+                matrix.xy = -@sin(x * math.pi);
+                matrix.yy = @cos(x * math.pi);
+            },
+            else => {
+                matrix.xy = -@tan(x * math.pi);
+                matrix.yx = @tan(y * math.pi);
+            },
+        }
         return if (centered) matrix.around(try fields.point(end, @intCast(values))) else matrix;
     }
 };

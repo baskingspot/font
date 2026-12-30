@@ -10,7 +10,7 @@ const Blend = @This();
 
 // maxstack in the CFF2 spec leaves room for one value and this many deltas.
 const limit = 511;
-weights: [limit]f32 = @splat(0),
+weights: [limit]f32,
 store: []const u8,
 
 /// Region indices of one ItemVariationData, big-endian.
@@ -31,7 +31,7 @@ pub fn parse(bytes: []const u8, coordinates: []const i32) !Blend {
     ) != coordinates.len) return error.InvalidFont;
     const count = try next(u16, &regions);
     if (count == 0 or count > limit) return error.UnsupportedCff;
-    var result: Blend = .{ .store = store };
+    var result: Blend = .{ .weights = @splat(0), .store = store };
     for (result.weights[0..count]) |*weight| weight.* = try regionWeight(&regions, coordinates);
     for (0..sets) |i| for (try result.set(i)) |index| {
         if (mem.readInt(u16, &index, .big) >= count) return error.InvalidFont;

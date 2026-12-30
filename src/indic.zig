@@ -442,7 +442,7 @@ pub fn apply(
     run: Buffer,
     starts: bool,
 ) Error!Buffer {
-    var host: gsub.Substituter = .{ .matcher = .init(.gsub, plan, definitions, run) };
+    var host: gsub.Substituter = .{ .matcher = .init(.gsub, plan, definitions, run), .random = 1 };
     try matcher.execute(&host, plan.stages(0, 1));
     switch (shaping.engine) {
         .khmer => {
@@ -560,13 +560,11 @@ fn addCircles(run: *Buffer, circle: u16) Error!void {
             run.step();
         }
         // Without a class, so no rule skips it.
-        try run.insert(.{
-            .id = circle,
-            .cluster = glyph.cluster,
-            .mask = glyph.mask,
-            .syllable = last,
-            .category = .dotted_circle,
-        });
+        var item: Glyph = .init(glyph.cluster, circle);
+        item.mask = glyph.mask;
+        item.syllable = last;
+        item.category = .dotted_circle;
+        try run.insert(item);
     }
     run.finish();
 }

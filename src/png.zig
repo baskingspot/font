@@ -2,6 +2,7 @@
 //! non-interlaced image of up to 8 bits per channel.
 
 const std = @import("std");
+const Io = std.Io;
 const mem = std.mem;
 const testing = std.testing;
 
@@ -178,9 +179,9 @@ fn chunk(bytes: *[]const u8) Error!struct { tag: u32, data: []const u8 } {
 fn inflate(compressed: []const u8, rows: []u8) Error!void {
     const header = try read(u16, compressed, 0);
     if (header % 31 != 0 or header & 0x20 != 0) return error.InvalidFont;
-    var source: std.Io.Reader = .fixed(compressed);
+    var source: Io.Reader = .fixed(compressed);
     var stream: std.compress.flate.Decompress = .init(&source, .zlib, &.{});
-    var writer: std.Io.Writer = .fixed(rows);
+    var writer: Io.Writer = .fixed(rows);
     const n = stream.reader.streamRemaining(&writer) catch return error.InvalidFont;
     if (n != rows.len or source.bufferedLen() != 0) return error.InvalidFont;
     if (stream.container_metadata.zlib.adler != std.hash.Adler32.hash(rows))

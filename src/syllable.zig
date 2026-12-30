@@ -2,6 +2,7 @@
 //! See generate_syllables.py for the grammar and the exceptions.
 
 const std = @import("std");
+const assert = std.debug.assert;
 const testing = std.testing;
 
 pub const Category = enum(u6) {
@@ -250,7 +251,7 @@ pub fn next(grammar: Grammar, items: anytype, category: anytype) Match {
             match.kind = kind;
         }
     }
-    std.debug.assert(match.len > 0);
+    assert(match.len > 0);
     return match;
 }
 

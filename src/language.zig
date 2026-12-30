@@ -8,9 +8,10 @@ const Tag = @import("layout.zig").Tag;
 
 /// The language system tags to look for in a font, best first.
 pub const Language = struct {
-    tags: [3]Tag = @splat(none),
+    tags: [3]Tag,
 
     const none: Tag = @splat(0);
+    pub const empty: Language = .{ .tags = @splat(none) };
 
     /// Take a language as in BCP 47 or a POSIX locale, such as "sr", "zh-Hant-HK"
     /// or "pt_BR.UTF-8". Unknown ones use the font's defaults.
@@ -36,7 +37,7 @@ pub const Language = struct {
 };
 
 fn of(comptime tags: []const *const Tag) Language {
-    var result: Language = .{};
+    var result: Language = .empty;
     for (tags, 0..) |tag, i| result.tags[i] = tag.*;
     return result;
 }
@@ -56,8 +57,8 @@ fn find(name: []const u8) Language {
         return if (cantonese) of(&.{"ZHH "}) else of(&.{"ZHS "});
     }
     if (std.mem.eql(u8, code, "ro") and has(parts, "md")) return of(&.{ "MOL ", "ROM " });
-    if (code.len != 2 and code.len != 3) return .{};
-    var result: Language = .{};
+    if (code.len != 2 and code.len != 3) return .empty;
+    var result: Language = .empty;
     var count: usize = 0;
     var rest: []const u8 = rows;
     while (rest.len != 0) : (rest = rest[7..]) {

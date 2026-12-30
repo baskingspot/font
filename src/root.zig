@@ -2,6 +2,7 @@
 //! allocate.
 
 const std = @import("std");
+const testing = std.testing;
 
 const opentype = @import("opentype.zig");
 const shape = @import("shape.zig");
@@ -39,19 +40,26 @@ test {
     _ = cff;
     _ = color;
     _ = colr;
+    _ = @import("deltas.zig");
     _ = gpos;
     _ = gsub;
+    _ = @import("gvar.zig");
     _ = indic;
     _ = kern;
     _ = Language;
+    _ = @import("layout.zig");
     _ = mark_fallback;
     _ = normalize;
+    _ = opentype;
     _ = Outlines;
+    _ = @import("png.zig");
     _ = sbix;
     _ = script;
+    _ = shape;
     _ = Shaper;
     _ = syllable;
     _ = variation;
+    _ = @import("variation_test.zig");
 }
 
 test "shape a parsed face with a shared advance and a missing glyph" {
@@ -59,10 +67,10 @@ test "shape a parsed face with a shared advance and a missing glyph" {
     const face: Face = try .init(&bytes);
     var scratch: [3]Glyph = undefined;
     const run: Run = try shapeSimple(&face, "A\u{10ffff}?", &scratch);
-    try std.testing.expectEqualSlices(Glyph, &.{
+    try testing.expectEqualSlices(Glyph, &.{
         .{ .id = 1, .cluster = 0, .x_advance = 600 },
         .{ .id = 2, .cluster = 1, .x_advance = 600 },
         .{ .id = 0, .cluster = 5, .x_advance = 400 },
     }, run.glyphs);
-    try std.testing.expectEqual(1600, run.x_advance);
+    try testing.expectEqual(1600, run.x_advance);
 }

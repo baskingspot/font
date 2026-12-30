@@ -67,8 +67,9 @@ pub fn workBudget(glyphs: usize) usize {
 pub const Filter = struct {
     // One bit each for the low, middle and high bits of an ID. Neighbors in a
     // font differ in their low bits, scripts and alternates in the high ones.
-    masks: [3]u64 = @splat(0),
+    masks: [3]u64,
 
+    pub const empty: Filter = .{ .masks = @splat(0) };
     const shifts = [3]u4{ 0, 4, 9 };
     const full: Filter = .{ .masks = @splat(std.math.maxInt(u64)) };
 
@@ -110,6 +111,7 @@ pub const Filter = struct {
 
 /// A feature to apply. GSUB runs lookups in stage order, and within a stage in
 /// LookupList order. GPOS has a single stage.
+// ast-grep-ignore: public-struct-field-default -- options bag: feature request
 pub const Feature = struct {
     tag: Tag,
     stage: u8 = 0,
@@ -133,6 +135,7 @@ pub const Feature = struct {
 
 /// Which of a font's rule sets to use. Without one for the script or for any of
 /// the languages, take the font's defaults.
+// ast-grep-ignore: public-struct-field-default -- options bag: locale request
 pub const Locale = struct {
     /// Best first. Some scripts have a newer tag for fonts that expect another
     /// order of glyphs.
@@ -144,15 +147,23 @@ pub const Locale = struct {
 /// The rules that a locale and a list of features select, in execution order.
 /// Borrows the table. Reuse it for any run of the same font instance.
 pub const Plan = struct {
-    list: []const u8 = &.{},
-    count: u16 = 0,
-    entries: []const Entry = &.{},
-    subtables: []const Prepared = &.{},
+    list: []const u8,
+    count: u16,
+    entries: []const Entry,
+    subtables: []const Prepared,
     /// Bit i is set when the language system offers feature i of the request.
-    offered: std.bit_set.Integer(128) = .empty,
+    offered: std.bit_set.Integer(128),
+
+    pub const empty: Plan = .{
+        .list = &.{},
+        .count = 0,
+        .entries = &.{},
+        .subtables = &.{},
+        .offered = .empty,
+    };
 
     pub const Entry = struct {
-        filter: Filter = .{},
+        filter: Filter,
         first: u32,
         count: u16,
         index: u16,
@@ -166,11 +177,14 @@ pub const Plan = struct {
     };
 
     pub const Prepared = struct {
-        filter: Filter = .full,
+        filter: Filter,
         /// Relative to the lookup list. Zero marks a damaged subtable, which
         /// fails any run that reaches it.
-        offset: u32 = 0,
-        kind: u16 = 0,
+        offset: u32,
+        kind: u16,
+
+        /// A damaged subtable, which matches every glyph and fails on use.
+        pub const empty: Prepared = .{ .filter = Filter.full, .offset = 0, .kind = 0 };
     };
 
     /// Free with deinit. Take at most 128 features.
@@ -181,8 +195,10 @@ pub const Plan = struct {
         locale: Locale,
         features: []const Feature,
     ) (Error || mem.Allocator.Error)!Plan {
-        const system = try System.init(table, locale) orelse return .{};
-        var self: Plan = .{ .list = system.list, .count = try read(u16, system.list, 0) };
+        const system = try System.init(table, locale) orelse return .empty;
+        var self: Plan = .empty;
+        self.list = system.list;
+        self.count = try read(u16, system.list, 0);
         var entries: std.ArrayList(Entry) = .empty;
         defer entries.deinit(gpa);
         try self.select(gpa, &system, features, &entries);
@@ -208,7 +224,7 @@ pub const Plan = struct {
                 // Extensions can't mix kinds, since some kinds run backward.
                 if (i == 0)
                     entry.kind = prepared.kind
-                else if (prepared.kind != entry.kind) prepared.* = .{};
+                else if (prepared.kind != entry.kind) prepared.* = .empty;
                 entry.filter.join(prepared.filter);
             }
         }
@@ -311,6 +327,7 @@ pub const Plan = struct {
             const index = try read(u16, bytes, 4 + 2 * i);
             if (index >= self.count) return error.InvalidFont;
             try entries.append(gpa, .{
+                .filter = .empty,
                 .first = 0,
                 .count = 0,
                 .index = index,
@@ -332,12 +349,13 @@ pub const Plan = struct {
         i: usize,
         records: *usize,
     ) Prepared {
-        const subtable = found.subtable(stage, i) catch return .{};
+        const subtable = found.subtable(stage, i) catch return .empty;
         var result: Prepared = .{
+            .filter = Filter.full,
             .offset = @intCast(@intFromPtr(subtable.bytes.ptr) - @intFromPtr(self.list.ptr)),
             .kind = subtable.kind,
         };
-        var filter: Filter = .{};
+        var filter: Filter = .empty;
         const field = firstCoverage(stage, subtable) catch return result;
         includeCoverage(
             &filter,
@@ -718,6 +736,7 @@ pub fn testTable(comptime selected: []const u16, comptime list: []const TestLook
     }
 }
 
+// ast-grep-ignore: public-struct-field-default -- options bag: lookup spec for tests
 pub const TestLookup = struct {
     kind: u16,
     flags: u16 = 0,
@@ -738,7 +757,9 @@ test "lookups reject truncated offset arrays" {
     const end = 10 + 512 * 2;
     var bytes: [end + 2]u8 = @splat(0);
     @memcpy(bytes[0..8], "\x00\x01\x00\x04\x00\x06\x00\x00");
-    var it: Plan = .{ .list = &bytes, .count = 1 };
+    var it: Plan = .empty;
+    it.list = &bytes;
+    it.count = 1;
     mem.writeInt(u16, bytes[8..10], 512, .big);
     mem.writeInt(u16, bytes[end - 2 .. end], end - 4, .big);
     const lookup = try it.lookup(0);
@@ -769,17 +790,17 @@ test "a filter keeps every glyph of its ranges and drops distant ones" {
         .{ 4090, 4100, 4120 },
     };
     for (ranges) |range| {
-        var filter: Filter = .{};
+        var filter: Filter = .empty;
         filter.include(range[0], range[1]);
         for (range[0]..@as(usize, range[1]) + 1) |id| {
             try testing.expect(filter.has(@intCast(id)));
-            var one: Filter = .{};
+            var one: Filter = .empty;
             one.add(@intCast(id));
             try testing.expect(filter.overlaps(&one));
         }
         try testing.expect(!filter.has(range[2]));
     }
-    var all: Filter = .{};
+    var all: Filter = .empty;
     all.include(0, 65535);
     for ([_]u16{ 0, 63, 64, 65535 }) |id| try testing.expect(all.has(id));
 }

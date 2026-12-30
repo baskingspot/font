@@ -2,6 +2,7 @@
 //! contours, never from the partial sum of earlier tuples.
 
 const std = @import("std");
+const assert = std.debug.assert;
 const testing = std.testing;
 
 const Blend = @import("Blend.zig");
@@ -31,7 +32,7 @@ pub fn apply(
     scratch: []Point,
     work: *usize,
 ) Error!f32 {
-    std.debug.assert(glyph < glyph_count);
+    assert(glyph < glyph_count);
     if (try read(u32, data, 0) != 0x10000) return error.UnsupportedVariation;
     if (try read(u16, data, 4) != coords.len) return error.InvalidFont;
     const shared_count: usize = try read(u16, data, 6);
@@ -219,7 +220,7 @@ fn interpolate(comptime axis: []const u8, points: []const Point, deltas: []?f32)
         first = null;
         start = i + 1;
     }
-    std.debug.assert(start == points.len);
+    assert(start == points.len);
 }
 
 fn fill(

@@ -25,9 +25,9 @@ pub const Face = struct {
     glyph_count: u16,
     strings: Index,
     global: Index,
-    local: Index = .{},
-    cid: ?Cid = null,
-    blend: ?Blend = null,
+    local: Index,
+    cid: ?Cid,
+    blend: ?Blend,
 
     pub fn initIndex(bytes: []const u8, index: u32) !Face {
         if (index > 0xffff) return error.UnsupportedNamedInstance;
@@ -61,6 +61,9 @@ pub const Face = struct {
             .glyph_count = count,
             .strings = strings,
             .global = global,
+            .local = .{},
+            .cid = null,
+            .blend = null,
         };
         if (dict.ros) {
             face.cid = try .parse(
@@ -111,6 +114,8 @@ pub const Face = struct {
             .strings = strings,
             .global = global,
             .blend = try .parse(table[top.store..], coords.blend[0..coords.count]),
+            .local = .{},
+            .cid = null,
         };
         if (top.fd_select != 0) {
             face.cid = try .parse(table, &top, count, null);
@@ -825,6 +830,7 @@ test "CFF2 selects wide local indexes and multiplies overlapping axis ramps" {
         .global = .{},
         .cid = try .parse(table, &top, 2, null),
         .blend = try .parse(store, &.{ 49152, -16384 }), // 1/2 × 1/4
+        .local = .{},
     };
     var scratch: [2]Point = undefined;
     try testing.expectEqual(4, (try face.outline(0, &scratch))[1].x);
@@ -860,6 +866,7 @@ test "CFF2 blends in region index order and returns implicitly with a fractional
         .local = try .parse2(&local),
         .global = .{},
         .blend = try .parse(store, &.{32768}),
+        .cid = null,
     };
     var scratch: [2]Point = undefined;
     try testing.expectEqual(0, (try face.outline(0, &scratch)).len);
@@ -900,6 +907,9 @@ test "a CFF2 glyph blends with the regions of the data set it names" {
         .glyph_count = 2,
         .strings = try .parse2(&strings),
         .global = .{},
+        .local = .{},
+        .cid = null,
+        .blend = null,
     };
     // Half way to either end.
     const wanted = [_][2]f32{ .{ 105, 120 }, .{ 100, 100 }, .{ 110, 100 } };
@@ -927,6 +937,8 @@ test "CFF2 blend keeps the signed 16.16 range asymmetric" {
         .blend = .{ .weights = @splat(1), .store = "\x00\x01\x00\x00\x00\x00" ++
             "\x00\x01\x00\x00\x00\x0c" ++
             "\x00\x00\x00\x00\x00\x01\x00\x00" },
+        .local = .{},
+        .cid = null,
     };
     var scratch: [2]Point = undefined;
     try testing.expectEqual(-32768, (try face.outline(0, &scratch))[0].x);
@@ -957,6 +969,8 @@ test "Type 2 shares operands through biased calls and skips mask bytes, not oper
         .strings = .{},
         .local = try .parse(&local),
         .global = try .parse(&global),
+        .cid = null,
+        .blend = null,
     };
     var scratch: [4]Point = undefined;
     const program = [_]u8{
@@ -974,7 +988,15 @@ test "Type 2 shares operands through biased calls and skips mask bytes, not oper
 }
 
 test "Type 2 flex draws two cubics and restores the implied axis relative to the move" {
-    const face: Face = .{ .units_per_em = 1000, .glyph_count = 1, .strings = .{}, .global = .{} };
+    const face: Face = .{
+        .units_per_em = 1000,
+        .glyph_count = 1,
+        .strings = .{},
+        .global = .{},
+        .local = .{},
+        .cid = null,
+        .blend = null,
+    };
     const move = "\x95\x9f\x15"; // (10, 20)
     const args = "\x8c\x8d\x8e\x8f\x90\x91\x92\x93\x94\x95\x96\x97\x98";
     var scratch: [7]Point = undefined;
@@ -1008,6 +1030,8 @@ test "Type 2 refuses truncated programs, unbounded calls and unsupported composi
         .strings = .{},
         .local = try .parse(&subrs),
         .global = .{},
+        .cid = null,
+        .blend = null,
     };
     var scratch: [4]Point = undefined;
     const overflow: [49]u8 = @splat(139);
