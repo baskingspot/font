@@ -1,0 +1,23 @@
+# The font guide, served at baskingspot.dev/font/. The theme and the site build
+# come from baskingspot-docs; the router in baskingspot/site serves /font/...
+base_url = "https://baskingspot.dev/font"
+theme = "baskingspot"
+title = "font"
+description = "OpenType fonts in Zig: parsing, shaping, and glyph outlines, with no C."
+
+generate_feeds = false
+build_search_index = false
+
+[markdown]
+insert_anchor_links = "heading"
+
+[markdown.highlighting]
+# An unknown fence language is a build error, not an unhighlighted block.
+error_on_missing_language = true
+light_theme = "github-light"
+dark_theme = "github-dark"
+
+[extra]
+repo = "baskingspot/font"
+api = true
+third_party = false

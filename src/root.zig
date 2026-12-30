@@ -1,3 +1,5 @@
+//! OpenType fonts in Zig: parsing, shaping, and glyph outlines, with no C.
+//!
 //! Parse OpenType faces, and shape text with one of them. Only Shaper and Outlines
 //! allocate.
 

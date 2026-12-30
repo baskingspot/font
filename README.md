@@ -1,4 +1,9 @@
-# font
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/static/logo-dark.svg">
+    <img src="docs/static/logo.svg" alt="font" height="48">
+  </picture>
+</h1>
 
 OpenType fonts in Zig: parsing, shaping, and glyph outlines, with no C.
 
@@ -6,7 +11,6 @@ Pass in the bytes of a font. `Shaper` turns text into positioned glyphs, and `Ou
 
 ```zig
 const font = @import("font");
-
 var shaper: font.Shaper = try .init(bytes, 0);
 defer shaper.deinit(gpa);
 var storage: [16]font.Shaper.Glyph = undefined;
@@ -20,27 +24,25 @@ var segments = outline.segments();
 while (segments.next()) |segment| try draw(segment);
 ```
 
-Advances and offsets are in 26.6 pixels, and outlines in font units with y up. Keep the font bytes alive and unchanged. Pass the same allocator to every call of one shaper.
-
-This project is incubating. It is unstable and its API will change, so pin a commit.
+Advances and offsets are in 26.6 pixels, and outlines are in font units with y up. Keep the font bytes alive and unchanged. Pass the same allocator to every call of one shaper.
 
 ## What is in it
 
-- `Shaper` shapes a run of one script with one face. It covers Latin, Greek and Cyrillic, Arabic, Hebrew, Thai, Lao, nine Indian scripts, Khmer, Burmese, about 60 scripts from Sinhala to Tibetan, and about 70 that need no reordering. The glyphs match HarfBuzz 15.2.0.
-- `Shaper.Style` turns features on or off and names a language. Kerning, ligatures, marks, and variable advances work.
-- `Shaper.metrics` gives the line in pixels. `Shaper.unitMetrics` gives it in font units, with the underline, strikeout, letter heights and script offsets.
-- `Outlines` reads `glyf` with `gvar`, CFF and CFF2, and applies variation axes.
-- `Face` parses character maps, metrics and tables from a font or a collection.
-- `color` and `sbix` decode bitmap emoji, and `colr` reads layered color glyphs.
-- Damaged fonts fail with an error in bounded time and memory. Only `Shaper` and `Outlines` allocate.
+- [Shaping text](https://baskingspot.dev/font/#shaping-text): `Shaper.shape` shapes one horizontal script run with one face and matches HarfBuzz 15.2.0, and `Shaper.Run` splits mixed text into runs.
+- [Styles and languages](https://baskingspot.dev/font/#styles-and-languages): `Shaper.Style` sets feature tags and a language for one run, and `Language.parse` maps BCP 47 and POSIX names.
+- [Line metrics](https://baskingspot.dev/font/#line-metrics): `Shaper.metrics` returns the line in 26.6 pixels, and `Shaper.unitMetrics` returns unrounded font units with null for values the font lacks.
+- [Glyph outlines](https://baskingspot.dev/font/#glyph-outlines): `Outlines` reads `glyf` with `gvar`, CFF, and CFF2, and returns points and segments in font units with y up.
+- [Variable fonts](https://baskingspot.dev/font/#variable-fonts): `Shaper.initWithAxes` and `Outlines.init` apply named instances and `variation.Axis` values to advances, metrics, and outlines.
+- [Faces and tables](https://baskingspot.dev/font/#faces-and-tables): `Face` parses character maps, advances, bearings, and tables without allocating, and `shapeSimple` maps a nominal run.
+- [Color glyphs](https://baskingspot.dev/font/#color-glyphs): `color.Strike` and `sbix.Strikes` decode bitmap emoji, and `colr.Table` reads COLR versions 0 and 1.
 
 Not implemented:
 
-- Font fallback, line breaking and mixed directions. A caller splits text into runs, and glyph 0 marks what a face lacks.
+- Font fallback, line breaking, and mixed directions. A caller splits text into runs, and glyph 0 marks what a face lacks.
 - Rasterizing. [raster](https://github.com/baskingspot/raster) fills outlines.
 - Hinting, vertical text, and Graphite or Apple layout tables.
 - Finding installed fonts, or reading files.
-- Some rules and rare scripts. `Shaper` returns `error.UnsupportedShaping` instead of wrong glyphs.
+- `VARC` variable composites, the `SVG ` table, and some rules and rare scripts. `Shaper` returns `error.UnsupportedShaping` instead of wrong glyphs.
 
 ## Install
 
@@ -53,14 +55,30 @@ const font = b.dependency("font", .{ .target = target, .optimize = optimize });
 exe.root_module.addImport("font", font.module("font"));
 ```
 
-font builds with Zig 0.17. It depends on [text](https://github.com/baskingspot/text) for Unicode data.
+font builds with Zig 0.17 and depends on [text](https://github.com/baskingspot/text) for Unicode data.
+
+## Documentation
+
+- The [guide](https://baskingspot.dev/font/) covers shaping, styles, metrics, outlines, variable fonts, faces, color glyphs, and limits.
+- The [API reference](https://baskingspot.dev/font/api/) documents every public symbol.
+- [`docs/examples/`](docs/examples/) is a separate consumer of the package. `just doc-examples` compiles and runs the guide's examples.
 
 ## Work on it
 
-Direnv loads the dev shell, and `just ci` runs what CI runs.
+```sh
+just ci
+```
 
-The tests link HarfBuzz and shape fonts from Debian 13, and two from resvg. The dev shell provides both. `tools/generate_syllables.py` rebuilds the syllable tables from Unicode and HarfBuzz data.
+Direnv loads the dev shell from `.envrc`, which provides Zig, `ziglint`, HarfBuzz 15.2.0, and the test fonts. `just` lists the recipes, and `just ci` runs what CI runs.
+
+The tests compare glyphs, clusters, advances, and offsets with HarfBuzz 15.2.0 on fonts from Debian 13 and two from resvg. `tools/generate_syllables.py` rebuilds the syllable tables from Unicode and HarfBuzz data. `just doc-examples` runs the guide examples as a separate consumer, and `just doc` builds the site.
 
 ## License
 
-MIT. See `LICENSE`. The syllable tables come from Unicode data under `UNICODE-LICENSE` and Microsoft data under `SYLLABLES-LICENSE`.
+MIT. See [`LICENSE`](LICENSE). The syllable tables come from Unicode data under [`UNICODE-LICENSE`](UNICODE-LICENSE) and Microsoft data under [`SYLLABLES-LICENSE`](SYLLABLES-LICENSE). The logo files in `docs/static/` are baskingspot marks and are not covered by the MIT license. See [`docs/static/LICENSE`](docs/static/LICENSE).
+
+## How it's made
+
+Built with LLM assistance. [How, in detail](https://github.com/baskingspot/.github/blob/main/docs/AI.md).
+
+<a href="https://github.com/baskingspot"><img src="https://raw.githubusercontent.com/baskingspot/.github/main/brand/assets/badge.svg" alt="baskingspot" height="24"></a>
