@@ -15,17 +15,39 @@ const bidi = @import("text").bidi;
 const segment = @import("text").segment;
 const unicode = @import("text").unicode;
 
-const ot = @import("root.zig");
-const deltas = ot.variation.deltas;
+const arabic = @import("arabic.zig");
+const GlyphBuffer = @import("buffer.zig").Buffer;
+const Item = @import("buffer.zig").Glyph;
+const deltas = @import("deltas.zig");
+const gposApply = @import("gpos.zig").apply;
+const GposDirection = @import("gpos.zig").Direction;
+const gposFinish = @import("gpos.zig").finish;
+const GposPosition = @import("gpos.zig").Position;
+const Scale = @import("gpos.zig").Scale;
+const gposScaled = @import("gpos.zig").scaled;
+const gsubApply = @import("gsub.zig").apply;
+const gsubClassify = @import("gsub.zig").classify;
+const indic = @import("indic.zig");
+const kernApply = @import("kern.zig").apply;
+const layout = @import("layout.zig");
+const mark_fallback = @import("mark_fallback.zig");
+const normalize = @import("normalize.zig");
+const FontFace = @import("opentype.zig").Font;
+const scriptIsMark = @import("script.zig").isMark;
+const scriptIsPlain = @import("script.zig").isPlain;
+const ScriptIterator = @import("script.zig").Iterator;
+const scriptTag = @import("script.zig").tag;
+const variation = @import("variation.zig");
 
-pub const Script = ot.script.Script;
-pub const Axis = ot.variation.Axis;
+pub const Language = @import("language.zig").Language;
+pub const Script = @import("script.zig").Script;
+pub const Axis = variation.Axis;
 
 const Shaper = @This();
 
-face: ot.Face,
-gsub: ?ot.layout.Table,
-gpos: ?ot.layout.Table,
+face: FontFace,
+gsub: ?layout.Table,
+gpos: ?layout.Table,
 gdef: ?[]const u8,
 kern: ?[]const u8,
 /// The font also has Graphite or Apple rules, which we don't read.
@@ -36,19 +58,18 @@ mvar: deltas.Mvar,
 /// Set for a variable font with metrics that vary. unitMetrics reads the rest.
 mvar_table: ?[]const u8,
 axes: usize,
-normalized: [ot.variation.max_axes]i16,
+normalized: [variation.max_axes]i16,
 
 glyphs: std.ArrayList(Item),
-joining: std.ArrayList(ot.arabic.Item),
-parts: std.ArrayList(ot.indic.Part),
-positions: std.ArrayList(ot.gpos.Position),
+joining: std.ArrayList(arabic.Item),
+parts: std.ArrayList(indic.Part),
+positions: std.ArrayList(GposPosition),
 // One line can mix kanji, both kana, Latin, digits and a second alphabet. Each
 // plan allocates about 100 bytes per lookup on first use.
 plans: [8]?*Plan,
 next_plan: u3,
 
-const Item = ot.buffer.Glyph;
-const Feature = ot.layout.Feature;
+const Feature = layout.Feature;
 
 /// Features that apply to some glyphs only. The first eight bits belong to the
 /// features of a script.
@@ -133,10 +154,10 @@ fn isJamo(scalar: u21) bool {
 // work.
 fn syllableDefaults(
     comptime direction: Direction,
-    comptime engine: ot.indic.Engine,
+    comptime engine: indic.Engine,
 ) []const Feature {
-    const last = ot.indic.lastStage(engine);
-    const list = leading(direction) ++ ot.indic.featuresOf(engine) ++ trailing(last) ++
+    const last = indic.lastStage(engine);
+    const list = leading(direction) ++ indic.featuresOf(engine) ++ trailing(last) ++
         features(last, .{}, &.{ "rlig", "clig", "calt", "liga" });
     return if (engine == .burmese or engine == .universal) list else list[0 .. list.len - 1];
 }
@@ -153,7 +174,7 @@ fn arabicDefaults(
     var list: []const Feature = leading(direction) ++ features(1, .{}, &.{"stch"}) ++
         features(2, apart, &.{ "ccmp", "locl" });
     var stage = 3;
-    for ([_]ot.arabic.Form{ .isol, .fina, .fin2, .fin3, .medi, .med2, .init }) |form| {
+    for ([_]arabic.Form{ .isol, .fina, .fin2, .fin3, .medi, .med2, .init }) |form| {
         // Only a Syriac letter takes fin2, fin3 or med2.
         if (script == .Arabic and @tagName(form)[3] < 'a') continue;
         list = list ++ masked(stage, apart, @tagName(form), form.mask());
@@ -187,10 +208,8 @@ pub const Style = struct {
     }
 };
 
-pub const Language = ot.Language;
-
 fn withoutLiga(script: Script) bool {
-    const engine = ot.indic.engineOf(script) orelse return false;
+    const engine = indic.engineOf(script) orelse return false;
     return engine == .indic or engine == .khmer;
 }
 
@@ -233,9 +252,9 @@ const Plan = struct {
     direction: Direction,
     style: Style,
     settings: [Style.features_max]Setting,
-    gsub: ot.layout.Plan,
+    gsub: layout.Plan,
     /// Null when the face positions nothing in this script.
-    gpos: ?ot.layout.Plan,
+    gpos: ?layout.Plan,
     /// Without rules of the font's own, HarfBuzz builds marked Hebrew letters
     /// from presentation forms and Thai ones from private characters.
     places_marks: bool,
@@ -245,7 +264,7 @@ const Plan = struct {
     /// The font has parts that stretch over other letters.
     stretches: bool,
     /// Set for the scripts whose syllables need another order of glyphs.
-    indic: ?ot.indic.Shaping,
+    indic: ?indic.Shaping,
 
     fn deinit(self: *Plan, gpa: Allocator) void {
         self.gsub.deinit(gpa);
@@ -261,10 +280,10 @@ fn planFor(self: *Shaper, gpa: Allocator, run: Run) !*const Plan {
         if (plan.script == script and plan.direction == run.direction and plan.style.eql(run.style))
             return plan;
     }
-    const own_tag = [1][4]u8{ot.script.tag(script)};
-    const engine = if (try self.likeLatin(script)) null else ot.indic.engineOf(script);
-    const locale: ot.layout.Locale = .{
-        .scripts = ot.indic.tags(script) orelse &own_tag,
+    const own_tag = [1][4]u8{scriptTag(script)};
+    const engine = if (try self.likeLatin(script)) null else indic.engineOf(script);
+    const locale: layout.Locale = .{
+        .scripts = indic.tags(script) orelse &own_tag,
         .languages = run.style.language.slice(),
     };
     const standard: []const Feature = switch (run.direction) {
@@ -305,7 +324,7 @@ fn planFor(self: *Shaper, gpa: Allocator, run: Run) !*const Plan {
         .legacy_kern = self.kern != null and engine == null and
             script != .Thai and script != .Lao and
             requests(requested, "kern"),
-        .stretches = ot.arabic.joins(script) and requests(
+        .stretches = arabic.joins(script) and requests(
             requested,
             "stch",
         ) and try self.offers(locale, "stch"),
@@ -322,7 +341,7 @@ fn planFor(self: *Shaper, gpa: Allocator, run: Run) !*const Plan {
         script != .Hebrew or try writtenFor(self.gpos, script);
     if (self.gpos) |table| if (positions) {
         plan.gpos = try .init(gpa, .gpos, table, locale, requested);
-        if (try ot.layout.offers(table, locale, "kern".*)) plan.legacy_kern = false;
+        if (try layout.offers(table, locale, "kern".*)) plan.legacy_kern = false;
     };
     const slot = &self.plans[self.next_plan];
     const entry = slot.* orelse try gpa.create(Plan);
@@ -338,19 +357,19 @@ fn planFor(self: *Shaper, gpa: Allocator, run: Run) !*const Plan {
 }
 
 // Whether a table names this script, rather than falling back to another.
-fn writtenFor(table: ?ot.layout.Table, script: Script) !bool {
-    const own_tag = [1][4]u8{ot.script.tag(script)};
-    const tags = ot.indic.tags(script) orelse &own_tag;
-    const chosen = try ot.layout.chooseScript(table orelse return false, tags) orelse return false;
+fn writtenFor(table: ?layout.Table, script: Script) !bool {
+    const own_tag = [1][4]u8{scriptTag(script)};
+    const tags = indic.tags(script) orelse &own_tag;
+    const chosen = try layout.chooseScript(table orelse return false, tags) orelse return false;
     for (tags) |tag| if (std.mem.eql(u8, &chosen, &tag)) return true;
     return false;
 }
 
 // Whether a font treats a script like Latin that some fonts order in syllables.
 fn likeLatin(self: *const Shaper, script: Script) !bool {
-    if (!ot.script.isPlain(script)) return false;
+    if (!scriptIsPlain(script)) return false;
     const gsub = self.gsub orelse return false;
-    const chosen = try ot.layout.chooseScript(gsub, &.{ot.script.tag(script)}) orelse return false;
+    const chosen = try layout.chooseScript(gsub, &.{scriptTag(script)}) orelse return false;
     return std.mem.eql(u8, &chosen, "DFLT") or std.mem.eql(u8, &chosen, "latn");
 }
 
@@ -362,7 +381,7 @@ fn rulesElsewhere(self: *const Shaper, script: Script) !bool {
         .Arabic, .Syriac, .Hebrew, .Thai, .Lao => !try writtenFor(self.gsub, script) and
             !try writtenFor(self.gpos, script),
         // Syllables need substitutions.
-        else => ot.indic.engineOf(script) != null and !ot.script.isPlain(script) and
+        else => indic.engineOf(script) != null and !scriptIsPlain(script) and
             !try writtenFor(self.gsub, script),
     };
 }
@@ -372,9 +391,9 @@ fn requests(list: []const Feature, tag: *const [4]u8) bool {
     return false;
 }
 
-fn offers(self: *const Shaper, locale: ot.layout.Locale, tag: *const [4]u8) !bool {
-    for ([_]?ot.layout.Table{ self.gsub, self.gpos }) |entry| {
-        if (entry) |table| if (try ot.layout.offers(table, locale, tag.*)) return true;
+fn offers(self: *const Shaper, locale: layout.Locale, tag: *const [4]u8) !bool {
+    for ([_]?layout.Table{ self.gsub, self.gpos }) |entry| {
+        if (entry) |table| if (try layout.offers(table, locale, tag.*)) return true;
     }
     return false;
 }
@@ -382,13 +401,13 @@ fn offers(self: *const Shaper, locale: ot.layout.Locale, tag: *const [4]u8) !boo
 // Leave room for a nominal advance plus 256 individually scaled i16 adjustments.
 const scale_max = 128;
 
-fn openFace(bytes: []const u8, index: u32) !ot.Face {
+fn openFace(bytes: []const u8, index: u32) !FontFace {
     if (bytes.len > maxInt(c_int)) return error.FontTooLarge;
     const member: u16 = @truncate(index);
-    return ot.Face.initIndex(bytes, member) catch |err| switch (err) {
-        error.UnsupportedCff => ot.Face.initCffMetrics(bytes, member),
-        error.UnsupportedCff2 => ot.Face.initCff2Metrics(bytes, member),
-        error.MissingTable => ot.Face.initBitmapMetrics(bytes, member),
+    return FontFace.initIndex(bytes, member) catch |err| switch (err) {
+        error.UnsupportedCff => FontFace.initCffMetrics(bytes, member),
+        error.UnsupportedCff2 => FontFace.initCff2Metrics(bytes, member),
+        error.MissingTable => FontFace.initBitmapMetrics(bytes, member),
         else => err,
     };
 }
@@ -436,7 +455,7 @@ pub fn initWithAxes(bytes: []const u8, index: u32, axes: []const Axis) !Shaper {
         if (try optional(&face, tag) != null) result.other_rules = true;
     }
     const instance = index >> 16;
-    const coords = try ot.variation.resolve(&face, instance, axes);
+    const coords = try variation.resolve(&face, instance, axes);
     const normalized = coords.normalized[0..coords.count];
     if (try optional(&face, "GSUB")) |table| result.gsub = try .init(table, normalized);
     if (gpos) |table| result.gpos = try .init(table, normalized);
@@ -457,14 +476,14 @@ pub fn initWithAxes(bytes: []const u8, index: u32, axes: []const Axis) !Shaper {
     return result;
 }
 
-fn optional(face: *const ot.Face, tag: *const [4]u8) !?[]const u8 {
+fn optional(face: *const FontFace, tag: *const [4]u8) !?[]const u8 {
     return face.table(tag) catch |err| switch (err) {
         error.MissingTable => null,
         else => return err,
     };
 }
 
-fn preferTypographicMetrics(face: *ot.Face) !void {
+fn preferTypographicMetrics(face: *FontFace) !void {
     const os = try optional(face, "OS/2") orelse return;
     if (os.len < 64) return error.UnsupportedFont;
     if (os[63] & 0x80 == 0) return; // USE_TYPO_METRICS
@@ -683,28 +702,28 @@ pub fn shapeRange(
         .Thai, .Lao => run.direction == .ltr and plainLtr(text[range.start..range.end], run.script),
         .Common => run.direction == .ltr or plainRtl(text, range, .Common),
         // Mapping refuses the clusters that these scripts can't shape yet.
-        else => if (ot.script.isPlain(run.script))
+        else => if (scriptIsPlain(run.script))
             run.direction == Direction.of(run.script) and (run.direction == .ltr or plainRtl(
                 text,
                 range,
                 run.script,
             ))
         else
-            ot.indic.engineOf(run.script) != null and run.direction == Direction.of(run.script) and
+            indic.engineOf(run.script) != null and run.direction == Direction.of(run.script) and
                 if (run.direction == .rtl)
                     plainRtl(text, range, run.script)
                 else
                     plainLtr(text[range.start..range.end], run.script),
     };
-    if (ot.arabic.joins(run.script) and run.direction == Direction.of(run.script)) {
-        if (!ot.arabic.resolves(text[0..range.start], .before)) return error.UnsupportedShaping;
-        if (!ot.arabic.resolves(text[range.end..], .after)) return error.UnsupportedShaping;
+    if (arabic.joins(run.script) and run.direction == Direction.of(run.script)) {
+        if (!arabic.resolves(text[0..range.start], .before)) return error.UnsupportedShaping;
+        if (!arabic.resolves(text[range.end..], .after)) return error.UnsupportedShaping;
     }
     if (!supported) return error.UnsupportedShaping;
-    return self.layout(gpa, text, range, run, out, .font) catch |err| {
+    return self.layoutRun(gpa, text, range, run, out, .font) catch |err| {
         const ascii = printable(text[range.start..range.end]);
         const failure = if (err == error.LayoutTooComplex and ascii)
-            if (self.layout(
+            if (self.layoutRun(
                 gpa,
                 text,
                 range,
@@ -740,7 +759,7 @@ pub fn missingGlyph(self: *const Shaper, cluster: u32, ppem: u16) !Glyph {
     return .{
         .id = 0,
         .cluster = cluster,
-        .x_advance = ot.gpos.scaled(advance, scale),
+        .x_advance = gposScaled(advance, scale),
         .y_advance = 0,
         .x_offset = 0,
         .y_offset = 0,
@@ -814,7 +833,7 @@ fn plainLtr(bytes: []const u8, script: Script) bool {
 // Zero when the font lacks the character, which draws .notdef in its place.
 // HarfBuzz builds some characters from others the font may have. Refuse the
 // ones we can't build. A space takes the width of its kind later.
-fn nominal(face: *const ot.Face, scalar: u21) !u16 {
+fn nominal(face: *const FontFace, scalar: u21) !u16 {
     const id = try face.glyphIndex(scalar);
     if (id != 0) return id;
     switch (scalar) {
@@ -838,8 +857,8 @@ fn nominal(face: *const ot.Face, scalar: u21) !u16 {
         },
         else => if (Space.named(scalar) != null) return face.glyphIndex(' '),
     }
-    if (ot.normalize.original(scalar)) |same| return nominal(face, same);
-    if (ot.normalize.decomposes(scalar)) return error.MissingComposite;
+    if (normalize.original(scalar)) |same| return nominal(face, same);
+    if (normalize.decomposes(scalar)) return error.MissingComposite;
     // Characters that decompose went to MissingComposite above; only
     // characters that cannot be spelled in parts are refused here.
     return switch (scalar) {
@@ -880,7 +899,7 @@ const Space = union(enum) {
     const first_kind = @backingInt(Item.Kind.visible) + 1;
 
     // Remember which space a glyph stands for until it gets a width.
-    fn kindOf(face: *const ot.Face, scalar: u21) !Item.Kind {
+    fn kindOf(face: *const FontFace, scalar: u21) !Item.Kind {
         const index = std.mem.findScalar(u21, &scalars, scalar) orelse return .visible;
         if (try face.glyphIndex(scalar) != 0) return .visible;
         if ((scalar == 0x2000 or scalar == 0x2001) and try face.glyphIndex(scalar + 2) != 0)
@@ -923,7 +942,7 @@ const Space = union(enum) {
         };
         for (stand_ins) |byte| {
             const id = try shaper.face.glyphIndex(byte);
-            if (id != 0) return ot.gpos.scaled(
+            if (id != 0) return gposScaled(
                 try shaper.nominalAdvance(id),
                 shaper.pixelScale(ppem),
             );
@@ -991,7 +1010,7 @@ const Mapping = struct {
 
 /// How a run orders its marks. Null for those whose graphemes mapLatin takes
 /// one at a time.
-fn markOrder(run: Run) ?ot.normalize.Order {
+fn markOrder(run: Run) ?normalize.Order {
     return switch (run.script) {
         .Arabic, .Syriac => .arabic,
         .Hebrew => .hebrew,
@@ -1054,7 +1073,7 @@ fn mapGlyphs(self: *Shaper, gpa: Allocator, bytes: []const u8, run: Run) !Mappin
         };
         if (check_clusters) {
             const end = segment.graphemeEnd(bytes, offset);
-            if (ot.script.isMark(scalar)) {
+            if (scriptIsMark(scalar)) {
                 // Without a letter it needs a dotted circle, as in HarfBuzz.
                 var marks: std.unicode.Utf8Iterator = .{ .bytes = bytes[0..end], .i = offset };
                 const alone = try self.mapLatin(0x25cc, offset, &marks, glyphs[count..]);
@@ -1083,7 +1102,7 @@ fn mapGlyphs(self: *Shaper, gpa: Allocator, bytes: []const u8, run: Run) !Mappin
                 continue;
             }
             if (scalar >= 128) {
-                var scripts: ot.script.Iterator = .{ .clusters = .init(bytes[offset..end]) };
+                var scripts: ScriptIterator = .{ .clusters = .init(bytes[offset..end]) };
                 if (scripts.next().?.complex) return error.UnsupportedLayout;
             }
         }
@@ -1116,7 +1135,7 @@ fn mapGlyphs(self: *Shaper, gpa: Allocator, bytes: []const u8, run: Run) !Mappin
         glyphs[count] = Item.init(cluster, id);
         if (scalar >= 128) {
             if (id != 0) glyphs[count].kind = try Space.kindOf(face, scalar);
-            glyphs[count].props.mark = ot.script.isMark(scalar);
+            glyphs[count].props.mark = scriptIsMark(scalar);
         }
         // A character with a mirror image must not get another from the font.
         if (run.direction == .rtl and mapped == scalar) glyphs[count].mask = Mask.rtlm;
@@ -1143,7 +1162,7 @@ fn mapSyllables(self: *Shaper, gpa: Allocator, bytes: []const u8, run: Run) !Map
     // The longest vowel sign takes three bytes and splits into three parts,
     // and can follow a dotted circle.
     try self.parts.ensureTotalCapacity(gpa, bytes.len + bytes.len / 3 + 1);
-    try ot.indic.spell(face, run.script, bytes, &self.parts);
+    try indic.spell(face, run.script, bytes, &self.parts);
     const parts = self.parts.items;
     // Broken syllables get a circle each.
     try self.glyphs.ensureTotalCapacity(gpa, 2 * parts.len);
@@ -1223,22 +1242,22 @@ fn isDigit(scalar: u21) bool {
 fn startsMark(bytes: []const u8) bool {
     if (bytes.len == 0 or bytes[0] < 128) return false;
     const scalar = scalarAt(bytes, 0);
-    return scalar == 0xe33 or scalar == 0xeb3 or ot.script.isMark(scalar) and !isSelector(scalar);
+    return scalar == 0xe33 or scalar == 0xeb3 or scriptIsMark(scalar) and !isSelector(scalar);
 }
 
 // Map a character with the marks after it, in their script's own order.
 // Return how many glyphs that takes.
 fn mapMarks(
     self: *const Shaper,
-    order: ot.normalize.Order,
+    order: normalize.Order,
     first: u21,
     offset: u32,
     it: *std.unicode.Utf8Iterator,
     out: []Item,
 ) !usize {
     const face = &self.face;
-    var cluster: ot.normalize.Cluster = undefined;
-    const parts = try ot.normalize.mapCluster(face, order, first, it, &cluster);
+    var cluster: normalize.Cluster = undefined;
+    const parts = try normalize.mapCluster(face, order, first, it, &cluster);
     if (parts.len > out.len) return error.NoRoom;
     for (parts, out[0..parts.len]) |part, *glyph| {
         glyph.* = mapPart(part, offset);
@@ -1250,12 +1269,12 @@ fn mapMarks(
     return parts.len;
 }
 
-fn mapPart(part: ot.normalize.Part, offset: u32) Item {
+fn mapPart(part: normalize.Part, offset: u32) Item {
     // Rules look past a grapheme joiner, unless marks can't move past it.
     const joiner = part.scalar == 0x34f;
     var glyph: Item = .init(offset, part.id);
     glyph.kind = if (!joiner) .visible else if (part.blocks) .barrier else .skipped;
-    glyph.props = .{ .mark = !joiner and ot.script.isMark(part.scalar) };
+    glyph.props = .{ .mark = !joiner and scriptIsMark(part.scalar) };
     return glyph;
 }
 
@@ -1267,7 +1286,7 @@ fn mapLatin(
     out: []Item,
 ) !Mapping {
     const face = &self.face;
-    var cluster: ot.normalize.Cluster = undefined;
+    var cluster: normalize.Cluster = undefined;
     var peek = it.*;
     const mark = peek.nextCodepoint() orelse 0;
     const pair = base < 128 and mark != 0 and peek.i == peek.bytes.len;
@@ -1284,11 +1303,11 @@ fn mapLatin(
         else => false,
     };
     const parts = if (separate) blk: {
-        cluster[0] = ot.normalize.Part.init(base, try face.glyphIndex(base), 0);
-        cluster[1] = ot.normalize.Part.init(mark, try face.glyphIndex(mark), 0);
+        cluster[0] = normalize.Part.init(base, try face.glyphIndex(base), 0);
+        cluster[1] = normalize.Part.init(mark, try face.glyphIndex(mark), 0);
         it.* = peek;
         break :blk cluster[0..2];
-    } else try ot.normalize.mapCluster(face, .canonical, base, it, &cluster);
+    } else try normalize.mapCluster(face, .canonical, base, it, &cluster);
     if (it.i != it.bytes.len) return error.UnsupportedLayout;
     var marked = false;
     if (parts.len > out.len) return error.NoRoom;
@@ -1354,10 +1373,10 @@ fn isSequence(cluster: []const u8) bool {
 
 // Selectors that pick a variant disappear. The rest keep their own offsets
 // until finishClusters.
-fn mapSequence(face: *const ot.Face, bytes: []const u8, offset: usize, out: []Item) !usize {
+fn mapSequence(face: *const FontFace, bytes: []const u8, offset: usize, out: []Item) !usize {
     var it: std.unicode.Utf8Iterator = .{ .bytes = bytes, .i = offset };
     const first = it.nextCodepoint().?;
-    var scripts: ot.script.Iterator = .{ .clusters = .init(bytes[offset..it.i]) };
+    var scripts: ScriptIterator = .{ .clusters = .init(bytes[offset..it.i]) };
     if (scripts.next().?.complex) return error.UnsupportedLayout;
     const second = it.i;
     // Like HarfBuzz, never respell a character that has a selector.
@@ -1440,7 +1459,7 @@ const Rules = enum { font, none };
 
 /// Double the glyph storage for a font that splits letters into more parts
 /// than a run has room for.
-fn layout(
+fn layoutRun(
     self: *Shaper,
     gpa: Allocator,
     text: []const u8,
@@ -1472,22 +1491,22 @@ fn layoutOnce(
     if (scale > scale_max) return error.UnsupportedLayout;
     if (try self.rulesElsewhere(run.script)) return error.UnsupportedLayout;
     const bytes = text[range.start..range.end];
-    const ordered = ot.indic.engineOf(run.script) != null;
-    if (!ordered and ot.arabic.joins(run.script) and self.gsub == null)
+    const ordered = indic.engineOf(run.script) != null;
+    if (!ordered and arabic.joins(run.script) and self.gsub == null)
         return error.UnsupportedLayout;
     const ruled = ordered or rules == .font and
         (self.gsub != null or self.gpos != null or self.kern != null);
     const plan = if (ruled) try self.planFor(gpa, run) else null;
-    const indic = if (plan) |p| p.indic != null else false;
+    const has_indic = if (plan) |p| p.indic != null else false;
     // Keep a face's refusal in the same cache: fallback retries each grapheme.
-    if (ordered and !indic and !ot.script.isPlain(run.script)) return error.UnsupportedLayout;
-    const definitions: ot.layout.Definitions = try .init(self.gdef);
-    const mapped = try if (indic) self.mapSyllables(
+    if (ordered and !has_indic and !scriptIsPlain(run.script)) return error.UnsupportedLayout;
+    const definitions: layout.Definitions = try .init(self.gdef);
+    const mapped = try if (has_indic) self.mapSyllables(
         gpa,
         bytes,
         run,
     ) else self.mapGlyphs(gpa, bytes, run);
-    if (ot.arabic.joins(run.script)) try self.join(gpa, text, range, mapped.glyphs);
+    if (arabic.joins(run.script)) try self.join(gpa, text, range, mapped.glyphs);
     // HarfBuzz places these marks by their ink when the font has no rules.
     if (mapped.marked and markOrder(run) != null) {
         const p = plan orelse return error.UnsupportedLayout;
@@ -1497,16 +1516,16 @@ fn layoutOnce(
     for (glyphs) |*glyph| {
         // Without glyph classes, HarfBuzz tells marks by their characters.
         glyph.props.base = !glyph.props.mark;
-        try ot.gsub.classify(&definitions, glyph);
+        try gsubClassify(&definitions, glyph);
     }
-    if (plan) |p| if (indic or p.gsub.entries.len != 0) {
+    if (plan) |p| if (has_indic or p.gsub.entries.len != 0) {
         const items = self.glyphs.items;
-        const input: ot.buffer.Buffer = .init(items, glyphs.len);
+        const input: GlyphBuffer = .init(items, glyphs.len);
         const output = try if (p.indic) |*shaping| ruled: {
             const starts = range.start == 0 or
-                !ot.indic.Property.of(scalarAt(text, previousOffset(text, range.start))).word;
-            break :ruled ot.indic.apply(shaping, &p.gsub, definitions, input, starts);
-        } else ot.gsub.apply(&p.gsub, definitions, input);
+                !indic.Property.of(scalarAt(text, previousOffset(text, range.start))).word;
+            break :ruled indic.apply(shaping, &p.gsub, definitions, input, starts);
+        } else gsubApply(&p.gsub, definitions, input);
         glyphs = items[0..output.len];
         // Fonts split such a sign or the letter after it into parts to repeat.
         if (p.stretches) {
@@ -1551,7 +1570,7 @@ fn layoutOnce(
 
 // Select the form each letter takes.
 fn join(self: *Shaper, gpa: Allocator, text: []const u8, range: Range, glyphs: []Item) !void {
-    const paragraph: ot.arabic.Paragraph = .{ .text = text };
+    const paragraph: arabic.Paragraph = .{ .text = text };
     try self.joining.resize(gpa, range.end - range.start);
     const items = try paragraph.forms(range.start, range.end, self.joining.items);
     // Marks can combine with their letter, which keeps its offset and form.
@@ -1583,7 +1602,7 @@ fn position(
     bytes: []const u8,
     run: Run,
     plan: ?*const Plan,
-    definitions: ot.layout.Definitions,
+    definitions: layout.Definitions,
     glyphs: []Item,
     marked: bool,
 ) !void {
@@ -1599,12 +1618,12 @@ fn position(
     const gpos = if (plan) |p| if (p.gpos) |*g| g else null else null;
     // Neutral right-to-left text was reversed before substitution.
     const rtl = run.direction == .rtl and !run.backwards();
-    const direction: ot.gpos.Direction = if (rtl) .rtl else .ltr;
+    const direction: GposDirection = if (rtl) .rtl else .ltr;
     try self.positions.resize(gpa, glyphs.len);
     const positions = self.positions.items;
     for (glyphs, positions) |glyph, *pos| {
-        const own = ot.gpos.scaled(try self.nominalAdvance(glyph.id), scale);
-        pos.* = ot.gpos.Position.init(if (Space.of(glyph.kind)) |space| try space.width(
+        const own = gposScaled(try self.nominalAdvance(glyph.id), scale);
+        pos.* = GposPosition.init(if (Space.of(glyph.kind)) |space| try space.width(
             self,
             run.ppem,
             own,
@@ -1616,10 +1635,10 @@ fn position(
     }
     if (gpos) |rules| {
         const store = if (self.store) |*s| s else null;
-        const units: ot.gpos.Scale = .{ .factor = scale, .ppem = run.ppem, .store = store };
-        try ot.gpos.apply(rules, definitions, glyphs, positions, units, direction);
+        const units: Scale = .{ .factor = scale, .ppem = run.ppem, .store = store };
+        try gposApply(rules, definitions, glyphs, positions, units, direction);
     }
-    if (plan) |p| if (p.legacy_kern) try ot.kern.apply(
+    if (plan) |p| if (p.legacy_kern) try kernApply(
         self.kern.?,
         glyphs,
         positions,
@@ -1639,10 +1658,10 @@ fn position(
             pos.x_advance = 0;
         }
     }
-    try ot.gpos.finish(positions, direction);
+    try gposFinish(positions, direction);
     if (gpos == null and marked) {
         if (self.gsub != null) return error.UnsupportedLayout;
-        try ot.mark_fallback.apply(
+        try mark_fallback.apply(
             &self.face,
             self.gdef,
             bytes,
@@ -1687,7 +1706,7 @@ pub const Run = struct {
     /// text takes linear time.
     pub fn next(it: *std.unicode.Utf8Iterator, ppem: u16) Run {
         const bytes = it.bytes[it.i..];
-        var scripts: ot.script.Iterator = .{ .clusters = .init(bytes) };
+        var scripts: ScriptIterator = .{ .clusters = .init(bytes) };
         const run = scripts.next().?;
         it.i += run.end;
         return .{
@@ -1753,7 +1772,7 @@ const Direction = enum(c_uint) {
 const Reference = if (builtin.is_test) struct {
     api: Api,
     font: *Font,
-    buffer: *Buffer,
+    buffer: *HbBuffer,
     language: *const Tongue,
 
     fn setSize(self: *const Reference, ppem: u16) void {
@@ -1788,7 +1807,7 @@ const Reference = if (builtin.is_test) struct {
         const font = api.hb_font_create(face);
         errdefer api.hb_font_destroy(font);
         if (font == api.hb_font_get_empty()) return error.OutOfMemory;
-        const coords = try ot.variation.resolve(&source, face_index >> 16, axes);
+        const coords = try variation.resolve(&source, face_index >> 16, axes);
         api.hb_font_set_var_coords_design(font, &coords.design, @intCast(coords.count));
         const buffer = api.hb_buffer_create();
         errdefer api.hb_buffer_destroy(buffer);
@@ -1913,7 +1932,7 @@ const Reference = if (builtin.is_test) struct {
 
     // HarfBuzz public ABI. The private words preserve the stride of both arrays.
     const Font = opaque {};
-    const Buffer = opaque {};
+    const HbBuffer = opaque {};
     const Tongue = opaque {};
     const Extents = extern struct {
         ascender: i32,
@@ -1922,7 +1941,7 @@ const Reference = if (builtin.is_test) struct {
         reserved: [9]i32,
     };
     const Info = extern struct { codepoint: u32, mask: u32, cluster: u32, private: [2]u32 };
-    const Position = extern struct {
+    const HbPosition = extern struct {
         x_advance: i32,
         y_advance: i32,
         x_offset: i32,
@@ -1962,30 +1981,33 @@ const Reference = if (builtin.is_test) struct {
         hb_ot_metrics_get_position: *const fn (*Font, u32, *i32) callconv(.c) c_int,
         hb_font_get_h_extents: *const fn (*Font, *Extents) callconv(.c) c_int,
         hb_language_from_string: *const fn ([*]const u8, c_int) callconv(.c) ?*const Tongue,
-        hb_buffer_create: *const fn () callconv(.c) *Buffer,
-        hb_buffer_destroy: *const fn (*Buffer) callconv(.c) void,
-        hb_buffer_allocation_successful: *const fn (*Buffer) callconv(.c) c_int,
-        hb_buffer_clear_contents: *const fn (*Buffer) callconv(.c) void,
+        hb_buffer_create: *const fn () callconv(.c) *HbBuffer,
+        hb_buffer_destroy: *const fn (*HbBuffer) callconv(.c) void,
+        hb_buffer_allocation_successful: *const fn (*HbBuffer) callconv(.c) c_int,
+        hb_buffer_clear_contents: *const fn (*HbBuffer) callconv(.c) void,
         hb_buffer_add_utf8: *const fn (
-            *Buffer,
+            *HbBuffer,
             [*]const u8,
             c_int,
             c_uint,
             c_int,
         ) callconv(.c) void,
-        hb_buffer_set_language: *const fn (*Buffer, *const Tongue) callconv(.c) void,
-        hb_buffer_set_script: *const fn (*Buffer, u32) callconv(.c) void,
-        hb_buffer_set_direction: *const fn (*Buffer, Direction) callconv(.c) void,
+        hb_buffer_set_language: *const fn (*HbBuffer, *const Tongue) callconv(.c) void,
+        hb_buffer_set_script: *const fn (*HbBuffer, u32) callconv(.c) void,
+        hb_buffer_set_direction: *const fn (*HbBuffer, Direction) callconv(.c) void,
         hb_shape_full: *const fn (
             *Font,
-            *Buffer,
+            *HbBuffer,
             ?[*]const Choice,
             c_uint,
             ?[*]const ?[*:0]const u8,
         ) callconv(.c) c_int,
-        hb_buffer_get_length: *const fn (*Buffer) callconv(.c) c_uint,
-        hb_buffer_get_glyph_infos: *const fn (*Buffer, ?*c_uint) callconv(.c) [*]const Info,
-        hb_buffer_get_glyph_positions: *const fn (*Buffer, ?*c_uint) callconv(.c) [*]const Position,
+        hb_buffer_get_length: *const fn (*HbBuffer) callconv(.c) c_uint,
+        hb_buffer_get_glyph_infos: *const fn (*HbBuffer, ?*c_uint) callconv(.c) [*]const Info,
+        hb_buffer_get_glyph_positions: *const fn (
+            *HbBuffer,
+            ?*c_uint,
+        ) callconv(.c) [*]const HbPosition,
     };
 } else void;
 
@@ -2039,7 +2061,7 @@ fn cffFixture() [290]u8 {
 
 test "CFF1 shapes from cmap and shared hmtx advances without quadratic outlines" {
     const bytes = cffFixture();
-    try testing.expectError(error.UnsupportedCff, ot.Face.init(&bytes));
+    try testing.expectError(error.UnsupportedCff, FontFace.init(&bytes));
     var unsupported = bytes;
     @memcpy(unsupported[12..16], "CFF2");
     try testing.expectError(error.UnsupportedCff2, init(&unsupported, 0));
@@ -2075,7 +2097,7 @@ test "CFF1 shapes from cmap and shared hmtx advances without quadratic outlines"
 }
 
 fn variableFont(bytes: []u8, table: enum { HVAR, MVAR }, peak: u16) !void {
-    const face: ot.Face = try .init(bytes);
+    const face: FontFace = try .init(bytes);
     // Reuse two unused tables in directory order.
     const fvar = @constCast(try face.table("fpgm"));
     const data = @constCast(try face.table("MATH"));
@@ -2103,7 +2125,7 @@ fn variableFont(bytes: []u8, table: enum { HVAR, MVAR }, peak: u16) !void {
 test "advances use all 16 bits, before and after a variation" {
     const bytes = try testFont();
     defer testing.allocator.free(bytes);
-    const face: ot.Face = try .init(bytes);
+    const face: FontFace = try .init(bytes);
     const offset = 4 * @as(usize, try face.glyphIndex('A'));
     const advance = @constCast(face.hmtx[offset..][0..2]);
     for ([_]u16{ 0, 101 }) |reduction| {
@@ -2182,7 +2204,7 @@ test "MVAR keeps fractional named instance deltas until scaling" {
     const bytes = try testFont();
     defer testing.allocator.free(bytes);
     try variableFont(bytes, .MVAR, 16384);
-    const face: ot.Face = try .init(bytes);
+    const face: FontFace = try .init(bytes);
     // Supply HVAR for non-default advances using the same two-axis store.
     const hvar = @constCast(try face.table("GSUB"));
     const mvar = try face.table("MVAR");
@@ -2232,7 +2254,7 @@ test "the first matching range replaces features, and rvrn runs before the rest"
     const bytes = try testFont();
     defer testing.allocator.free(bytes);
     try variableFont(bytes, .HVAR, 16384);
-    const face: ot.Face = try .init(bytes);
+    const face: FontFace = try .init(bytes);
     var id: [4]u16 = undefined;
     for (&id, "abcd") |*glyph, char| glyph.* = try face.glyphIndex(char);
     const a, const b, const c, const d = id;
@@ -2292,7 +2314,7 @@ test "the first matching range replaces features, and rvrn runs before the rest"
 test "Hebrew ignores kerning from a font without Hebrew positioning rules" {
     const bytes = try testFont();
     defer testing.allocator.free(bytes);
-    const face: ot.Face = try .init(bytes);
+    const face: FontFace = try .init(bytes);
     const gpos = @constCast(try face.table("GPOS"));
     // Kern two closing parentheses by -100. Right-to-left text mirrors them.
     // DejaVu's kern table has no such pair.
@@ -2345,7 +2367,7 @@ test "Thai, Lao and Khmer ignore an old kern table" {
     const bytes = try testFont();
     defer testing.allocator.free(bytes);
     // Hide the rules that take the place of the table.
-    const directory = @constCast((try ot.Face.init(bytes)).directory);
+    const directory = @constCast((try FontFace.init(bytes)).directory);
     @memcpy(directory[std.mem.find(u8, directory, "GPOS").?..][0..4], "GPOT");
     var shaper = try init(bytes, 0);
     defer shaper.deinit(testing.allocator);
@@ -2375,7 +2397,7 @@ test "Thai, Lao and Khmer ignore an old kern table" {
 test "a hidden character keeps the height that a rule gives it" {
     const bytes = try testFont();
     defer testing.allocator.free(bytes);
-    const face: ot.Face = try .init(bytes);
+    const face: FontFace = try .init(bytes);
     const mark = try face.glyphIndex(0x200e);
     const words = [_]u16{ 1, 0, 10, 30, 44 } ++ // Header: script, feature and lookup lists.
         [_]u16{ 1, 0x4446, 0x4c54, 8, 4, 0, 0, 0xffff, 1, 0 } ++ // DFLT
@@ -2569,7 +2591,7 @@ test "isolate and invisible character queries" {
 test "a missing mark has no width unless the font classifies its glyphs" {
     const bytes = try testFont();
     defer testing.allocator.free(bytes);
-    const face: ot.Face = try .init(bytes);
+    const face: FontFace = try .init(bytes);
     const classes = @constCast((try face.table("GDEF"))[4..6]);
     for ([_]bool{ true, false }) |classified| {
         if (!classified) @memset(classes, 0);
@@ -2686,7 +2708,7 @@ test "hidden controls part letters only where HarfBuzz lets them" {
 test "a contextual rule names a hidden control or looks past it" {
     const bytes = try testFont();
     defer testing.allocator.free(bytes);
-    const face: ot.Face = try .init(bytes);
+    const face: FontFace = try .init(bytes);
     const a = try face.glyphIndex('a');
     const gsub = @constCast(try face.table("GSUB"));
     const words = [_]u16{ 1, 0, 10, 30, 44 } ++ // Header: script, feature and lookup lists.
@@ -2842,7 +2864,7 @@ test "mirrors, isolates, missing marks and trailing joiners match HarfBuzz" {
 fn ligatureFont() ![]u8 {
     const bytes = try testFont();
     errdefer testing.allocator.free(bytes);
-    const face: ot.Face = try .initIndex(bytes, 0);
+    const face: FontFace = try .initIndex(bytes, 0);
     const words = [_]u16{ 1, 0, 10, 30, 44 } ++ // Header: script, feature and lookup lists.
         [_]u16{ 1, 0x4446, 0x4c54, 8, 4, 0, 0, 0xffff, 1, 0 } ++ // DFLT
         [_]u16{ 1, 0x6c69, 0x6761, 8, 0, 1, 0 } ++ // liga
@@ -3004,7 +3026,7 @@ test "isolates do not break ligatures in punctuation or Hebrew" {
 test "HarfBuzz normalizes metric signs before scaling and ignores empty OS/2" {
     const bytes = try testFont();
     defer testing.allocator.free(bytes);
-    const face: ot.Face = try .initIndex(bytes, 0);
+    const face: FontFace = try .initIndex(bytes, 0);
     const os = @constCast(try face.table("OS/2"));
     const hhea = @constCast(try face.table("hhea"));
     std.mem.writeInt(i16, hhea[4..6], -1201, .big);
@@ -3083,7 +3105,7 @@ test "every font-unit metric takes its own delta, and a missing one is not zero"
     const bytes = try testFont();
     defer testing.allocator.free(bytes);
     try variableFont(bytes, .MVAR, 0);
-    const face: ot.Face = try .init(bytes);
+    const face: FontFace = try .init(bytes);
     const data = @constCast(try face.table("MVAR"));
     const tags = [_]*const [4]u8{
         "cpht", "hasc", "hdsc", "hlgp", "sbxo", "sbyo", "spxo",
@@ -3255,7 +3277,7 @@ test "Latin marks without GPOS match HarfBuzz inside a range and defer unsupport
         } else unreachable;
         std.mem.rotate([16]u8, records[loca .. post + 1], post - loca);
         @memcpy(records[loca][0..4], "kern");
-        const table = @constCast(try (try ot.Face.init(bytes)).table("kern"));
+        const table = @constCast(try (try FontFace.init(bytes)).table("kern"));
         for ([_]u16{ 0, 1, 0, 20, 1, 1, 0, 0, 0, q, q, 0xff00 }, 0..) |word, i| {
             std.mem.writeInt(u16, table[2 * i ..][0..2], word, .big);
         }
@@ -3492,7 +3514,7 @@ test "exhausted rules leave ASCII drawable and defer other text to the caller" {
 test "rules without lists match HarfBuzz, and damaged ones defer the run" {
     const bytes = try testFont();
     defer testing.allocator.free(bytes);
-    const face: ot.Face = try .init(bytes);
+    const face: FontFace = try .init(bytes);
     const gsub = @constCast(try face.table("GSUB"));
     {
         // A required feature past the end of the list counts as none.
@@ -3559,7 +3581,7 @@ test "simple scripts match HarfBuzz, and contextual alternates pass over jamo" {
             );
         }
     }
-    const face: ot.Face = try .init(bytes);
+    const face: FontFace = try .init(bytes);
     const a = try face.glyphIndex('a');
     const words = [_]u16{ 1, 0, 10, 30, 44 } ++ // Header: script, feature and lookup lists.
         [_]u16{ 1, 0x4446, 0x4c54, 8, 4, 0, 0, 0xffff, 1, 0 } ++ // DFLT
