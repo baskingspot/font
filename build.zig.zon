@@ -40,8 +40,8 @@
             .lazy = true,
         },
         .text = .{
-            .url = "git+https://github.com/baskingspot/text#da49cf1ce70fc8c9ac580629fc029c505e7b4b48",
-            .hash = "text-0.0.0-Aw0luSd5FADxjVWVzYmarwgC0Qpza3AghKe2q7CrOZ_S",
+            .url = "https://baskingspot.dev/text/v0.1.0.tar.gz",
+            .hash = "text-0.1.0-Aw0lufGrFABVkGFftesfO2G8TMTyy94DDS2KVYoS0W0y",
         },
     },
     // Specifies the set of files and directories that are included in this package.
