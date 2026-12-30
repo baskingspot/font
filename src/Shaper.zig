@@ -397,13 +397,15 @@ fn openFace(bytes: []const u8, index: u32) !ot.Face {
 /// space that later calls reuse, and what a script needs on its first use. Pass the same
 /// allocator to every call. Shaping frees and replaces that memory as text changes, so an
 /// arena would keep growing. If the shaper moves to another thread, the allocator must be
-/// thread-safe.
+/// thread-safe. As initWithAxes with no axis overrides.
 pub fn init(font_bytes: []const u8, face_index: u32) !Shaper {
     return initWithAxes(font_bytes, face_index, &.{});
 }
 
 /// As init, overriding named instance coordinates in order. Values must be
-/// finite. Clamp to the face range and ignore unsupported tags.
+/// finite. Clamp to the face range and ignore unsupported tags. The low 16 bits
+/// of index select a collection face and the bits above select a named
+/// instance, counted from one with zero for the default.
 pub fn initWithAxes(bytes: []const u8, index: u32, axes: []const Axis) !Shaper {
     var face = try openFace(bytes, index);
     if (try optional(&face, "VARC") != null) return error.UnsupportedFont;
@@ -555,8 +557,10 @@ pub const UnitMetrics = struct {
     pub const Offset = struct { x: f32, y: f32 };
 };
 
-/// A damaged or unknown OS/2 or post table counts as missing. Damaged variations
-/// are an error, although metrics still works if its own three are intact.
+/// A missing OS/2 or post table counts as missing. init refuses an OS/2 table
+/// under 64 bytes, or one that asks for typographic metrics and has an incomplete
+/// versioned tail. Damaged variations are an error, although metrics still works
+/// if its own three are intact.
 pub fn unitMetrics(self: *const Shaper) !UnitMetrics {
     const change: deltas.Mvar = if (self.mvar_table) |table|
         try .initAll(table, self.normalized[0..self.axes])
@@ -1681,7 +1685,7 @@ pub const Run = struct {
         return .{
             .script = run.script,
             .complex = run.complex,
-            // Script-only default. BidiLayout overrides this with the embedding level.
+            // Script-only default. A caller with bidi levels overrides this.
             .direction = .of(run.script),
             .ppem = ppem,
             .style = .{},

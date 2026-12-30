@@ -78,7 +78,7 @@ pub const Face = struct {
         return face;
     }
 
-    /// Keep the resolved design coordinates for glyphs that need FreeType.
+    /// Keep the resolved design coordinates for CFF2 blends.
     pub fn initCff2(
         bytes: []const u8,
         index: u32,

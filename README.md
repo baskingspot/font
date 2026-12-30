@@ -24,11 +24,11 @@ var segments = outline.segments();
 while (segments.next()) |segment| try draw(segment);
 ```
 
-Advances and offsets are in 26.6 pixels, and outlines are in font units with y up. Keep the font bytes alive and unchanged. Pass the same allocator to every call of one shaper.
+Advances and offsets are in 26.6 pixels, and outlines are in font units with y up. Keep the font bytes alive and unchanged. Pass the same allocator to every call of one shaper. `shape` handles one script run. The guide shows how to split mixed text into runs and set a style per run.
 
 ## What is in it
 
-- [Shaping text](https://baskingspot.dev/font/#shaping-text): `Shaper.shape` shapes one horizontal script run with one face and matches HarfBuzz 15.2.0, and `Shaper.Run` splits mixed text into runs.
+- [Shaping text](https://baskingspot.dev/font/#shaping-text): `Shaper.shape` shapes one horizontal script run with one face, and `Shaper.Run` splits mixed text into runs. The unit tests compare glyphs, clusters, advances, and offsets with HarfBuzz 15.2.0.
 - [Styles and languages](https://baskingspot.dev/font/#styles-and-languages): `Shaper.Style` sets feature tags and a language for one run, and `Language.parse` maps BCP 47 and POSIX names.
 - [Line metrics](https://baskingspot.dev/font/#line-metrics): `Shaper.metrics` returns the line in 26.6 pixels, and `Shaper.unitMetrics` returns unrounded font units with null for values the font lacks.
 - [Glyph outlines](https://baskingspot.dev/font/#glyph-outlines): `Outlines` reads `glyf` with `gvar`, CFF, and CFF2, and returns points and segments in font units with y up.
@@ -38,11 +38,13 @@ Advances and offsets are in 26.6 pixels, and outlines are in font units with y u
 
 Not implemented:
 
-- Font fallback, line breaking, and mixed directions. A caller splits text into runs, and glyph 0 marks what a face lacks.
+- Font fallback, line breaking, and mixed directions. A caller splits text into runs. A missing character maps to glyph 0, and a missing symbol from U+219A to U+22ED returns `error.UnsupportedShaping`.
 - Rasterizing. [raster](https://github.com/baskingspot/raster) fills outlines.
 - Hinting, vertical text, and Graphite or Apple layout tables.
 - Finding installed fonts, or reading files.
 - `VARC` variable composites, the `SVG ` table, and some rules and rare scripts. `Shaper` returns `error.UnsupportedShaping` instead of wrong glyphs.
+- `Outlines.init` refuses a CFF2 font without variation axes with `error.MissingTable`, and refuses CFF accents using the old four-operand `endchar` with `error.UnsupportedCff`. `Shaper` needs `HVAR` for a non-default instance (`error.UnsupportedFont`) and refuses `avar` version 2 (`error.UnsupportedVariation`).
+- Character maps must include a format 4 or 12 subtable under a Unicode encoding. Symbol fonts such as Wingdings return `error.UnsupportedCmap`.
 
 ## Install
 
@@ -55,7 +57,7 @@ const font = b.dependency("font", .{ .target = target, .optimize = optimize });
 exe.root_module.addImport("font", font.module("font"));
 ```
 
-font builds with Zig 0.17 and depends on [text](https://github.com/baskingspot/text) for Unicode data.
+font builds with Zig 0.17.1 and depends on [text](https://github.com/baskingspot/text) for Unicode data.
 
 ## Documentation
 
@@ -71,7 +73,7 @@ just ci
 
 Direnv loads the dev shell from `.envrc`, which provides Zig, `ziglint`, HarfBuzz 15.2.0, and the test fonts. `just` lists the recipes, and `just ci` runs what CI runs.
 
-The tests compare glyphs, clusters, advances, and offsets with HarfBuzz 15.2.0 on fonts from Debian 13 and two from resvg. `tools/generate_syllables.py` rebuilds the syllable tables from Unicode and HarfBuzz data. `just doc-examples` runs the guide examples as a separate consumer, and `just doc` builds the site.
+The tests compare glyphs, clusters, advances, and offsets with HarfBuzz 15.2.0 on fonts from Debian 13 and two from resvg. They cover 24 of the 66 scripts in the universal engine, and a variable advance can differ by one font unit at some axis positions. `tools/generate_syllables.py` rebuilds the syllable tables from Unicode and HarfBuzz data. `just doc-examples` runs the guide examples as a separate consumer, and `just doc` builds the site.
 
 ## License
 

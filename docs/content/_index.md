@@ -6,9 +6,9 @@ OpenType fonts in Zig: parsing, shaping, and glyph outlines, with no C.
 
 Pass in the bytes of a font. `Shaper` turns text into positioned glyphs, and `Outlines` returns each glyph as lines and curves, so a program needs neither HarfBuzz nor FreeType to lay out text. [Framezero](https://tangled.org/rockorager.dev/framezero) shapes all its text with it.
 
-`Shaper` shapes one horizontal run of one script with one face. Advances and offsets are in 26.6 pixels, clusters are UTF-8 byte offsets, and outlines are in font units with y up. Only `Shaper` and `Outlines` allocate.
+`Shaper` shapes one horizontal run of one script with one face. Advances and offsets are in 26.6 pixels, clusters are UTF-8 byte offsets, and outlines are in font units with y up. `Shaper` and `Outlines` allocate, and `layout.Plan.init` allocates for callers that build layout plans directly.
 
-- [Shaping text](#shaping-text): `Shaper.shape` shapes one horizontal script run with one face and matches HarfBuzz 15.2.0, and `Shaper.Run` splits mixed text into runs.
+- [Shaping text](#shaping-text): `Shaper.shape` shapes one horizontal script run with one face, and `Shaper.Run` splits mixed text into runs. The unit tests compare glyphs, clusters, advances, and offsets with HarfBuzz 15.2.0.
 - [Styles and languages](#styles-and-languages): `Shaper.Style` sets feature tags and a language for one run, and `Language.parse` maps BCP 47 and POSIX names.
 - [Line metrics](#line-metrics): `Shaper.metrics` returns the line in 26.6 pixels, and `Shaper.unitMetrics` returns unrounded font units with null for values the font lacks.
 - [Glyph outlines](#glyph-outlines): `Outlines` reads `glyf` with `gvar`, CFF, and CFF2, and returns points and segments in font units with y up.
@@ -36,7 +36,7 @@ const font = b.dependency("font", .{ .target = target, .optimize = optimize });
 exe.root_module.addImport("font", font.module("font"));
 ```
 
-font builds with Zig 0.17 and depends on [text](https://github.com/baskingspot/text) for Unicode data.
+font builds with Zig 0.17.1 and depends on [text](https://github.com/baskingspot/text) for Unicode data.
 
 ## Import it
 
@@ -52,11 +52,11 @@ const font = @import("font");
 
 # Shaping text
 
-`Shaper` shapes one horizontal run of one script with one face. It applies the font's default OpenType features, kerning, mark positioning, and script rules, and matches HarfBuzz 15.2.0. The caller owns line breaking, bidi ordering, and font fallback.
+`Shaper` shapes one horizontal run of one script with one face. It applies the font's default OpenType features, kerning, mark positioning, and script rules. The unit tests compare glyphs, clusters, advances, and offsets with HarfBuzz 15.2.0 on the test fonts. The caller owns line breaking, bidi ordering, and font fallback.
 
 ## Create a shaper
 
-`Shaper.init(bytes, face_index)` opens a face from the font bytes. Keep `bytes` alive and unchanged for the lifetime of the shaper. `face_index` selects a face in a collection. Call `deinit(gpa)` when finished.
+`Shaper.init(bytes, face_index)` opens a face from the font bytes. Keep `bytes` alive and unchanged for the lifetime of the shaper. `face_index` uses the low 16 bits for a face in a collection and the bits above for a named instance; see [Pick an instance](#pick-an-instance). Call `deinit(gpa)` when finished.
 
 ```zig
 var shaper: font.Shaper = try .init(bytes, 0);
@@ -87,29 +87,34 @@ Output glyphs are in visual order. For a right-to-left run, the first output gly
 `shape` handles one script run and returns `error.MixedScripts` for text with more than one. Split a line with `Shaper.Run.next` over a UTF-8 iterator, and pass each byte range to `shapeRange`. `shapeRange` reads the surrounding text for joining and keeps clusters relative to the full text.
 
 ```zig
+var glyphs: std.ArrayList(font.Shaper.Glyph) = .empty;
+defer glyphs.deinit(gpa);
 var it = (try std.unicode.Utf8View.init(text)).iterator();
 var storage: [64]font.Shaper.Glyph = undefined;
 while (it.i < text.len) {
     const start = it.i;
-    const run: font.Shaper.Run = .next(&it, ppem);
-    const glyphs = try shaper.shapeRange(
+    var run: font.Shaper.Run = .next(&it, ppem);
+    run.style.features = &.{.{ .tag = "liga".*, .value = 0 }};
+    const shaped = try shaper.shapeRange(
         gpa,
         text,
         .{ .start = start, .end = it.i },
         run,
         &storage,
     );
-    _ = glyphs;
+    try glyphs.appendSlice(gpa, shaped);
 }
 ```
 
-`Shaper.Run.next` attaches leading neutrals to the first strong script and later neutrals to the run before them. `font.script.Iterator` gives the same logical boundaries before shaping, with `start`, `end`, `script`, and `complex` fields. `font.script.tag` returns the OpenType script tag, and `font.script.isPlain` reports scripts that need no reordering.
+`Shaper.Run.next` attaches leading neutrals to the first strong script and later neutrals to the run before them. The run's `direction` starts as its script's direction. A caller that applies bidi levels sets `run.direction = .rtl` or `.ltr` before `shapeRange`. `font.script.Iterator` gives the same logical boundaries before shaping, with `start`, `end`, `script`, and `complex` fields. `font.script.tag` returns the OpenType script tag, and `font.script.isPlain` reports scripts that need no reordering.
 
 The shaper does not reorder mixed directions or break lines. Order the runs and lines the way the caller draws them.
 
 ## Handle missing glyphs
 
-A glyph with id 0 marks a character that the face lacks or a cluster that the shaper refused. A missing character keeps the advance of `.notdef` or a named space, so the pen still moves. `Face.glyphIndex` also maps a missing scalar to glyph 0.
+`Face.glyphIndex` returns 0 for a character the face lacks, and `shape` draws that character with glyph 0 and its advance. A missing character keeps the advance of `.notdef` or a named space, so the pen still moves. A glyph with id 0 can also mark a cluster that the shaper refused.
+
+Some missing characters are refused for the whole run. A missing symbol from U+219A to U+22ED, such as ⇒ or ∈, returns `error.UnsupportedShaping`. A fallback path handles both glyph 0 and `error.UnsupportedShaping`.
 
 ```zig
 const missing = try shaper.missingGlyph(0, 16);
@@ -175,7 +180,7 @@ if (units.x_height) |height| {
 }
 ```
 
-Rule positions are the top edge above the baseline, negative below it. A subscript offset moves down for a positive `y`, and a superscript offset moves up for a positive `y`, as in OS/2. A value the font lacks is `null`. A zero value comes from the font. Damaged OS/2 or post data counts as missing, and damaged variations return an error.
+Rule positions are the top edge above the baseline, negative below it. A subscript offset moves down for a positive `y`, and a superscript offset moves up for a positive `y`, as in OS/2. A value the font lacks is `null`. A zero value comes from the font. `Shaper.init` returns `error.UnsupportedFont` for an OS/2 table shorter than 64 bytes, or for a typographic OS/2 table with a truncated versioned tail. Other damaged OS/2 or post data counts as missing, and damaged variations return an error.
 
 ## Scale font units
 
@@ -325,13 +330,18 @@ Decode one paint at a time. The caller owns recursion, cycle checks, and the cos
 
 The package refuses input it cannot draw instead of approximating. Shaping errors are `error.UnsupportedShaping`, and opening errors come from `font.Error`.
 
-- Script support covers Latin, Greek, Cyrillic, Arabic, Hebrew, Thai, Lao, nine Indian scripts, Khmer, Burmese, about 60 scripts from Sinhala to Tibetan, and about 70 plain scripts that need no reordering. HarfBuzz 15.2.0 is the reference.
+- Script support covers Latin, Greek, Cyrillic, Arabic, Hebrew, Thai, Lao, nine Indian scripts, Khmer, Burmese, about 60 scripts from Sinhala to Tibetan, and about 70 plain scripts that need no reordering.
+- The unit tests compare glyphs, clusters, advances, and offsets with HarfBuzz 15.2.0. They cover 24 of the 66 scripts in the universal engine. A variable advance can differ by one font unit at some axis positions.
+- A missing character maps to glyph 0. A missing symbol from U+219A to U+22ED, such as ⇒ or ∈, returns `error.UnsupportedShaping` for the run.
 - Unsupported scripts and scripts whose only layout rules are Graphite or Apple tables return `error.UnsupportedShaping`. Rare script rules that were not compared with HarfBuzz are refused.
 - Shaping bounds substitution and positioning work per run. A run that exceeds the work budget, nested lookup depth, or rule length returns `error.UnsupportedShaping`. Printable ASCII retries nominal glyphs without ligatures and kerning.
 - Font fallback, line breaking, mixed directions, rasterizing, hinting, vertical text, and font discovery are the caller's job. No function reads a font file.
 - `VARC` variable composites are refused. `Shaper.initWithAxes` returns `error.UnsupportedFont`, and `Outlines.load` returns `error.UnsupportedVariation`. Non-finite axis values return `error.InvalidAxis`.
+- `Shaper` needs `HVAR` for an instance other than the default (`error.UnsupportedFont`). It refuses `avar` version 2 even at the default instance (`error.UnsupportedVariation`).
+- `Outlines.init` returns `error.MissingTable` for a CFF2 font without variation axes; `Shaper` opens it at the default instance. `Outlines.load` returns `error.UnsupportedCff` for CFF accents that use the old four-operand `endchar`.
 - `Face.init` opens TrueType `glyf` faces only. It returns `error.UnsupportedCff` or `error.UnsupportedCff2` for other outlines and `error.UnsupportedNamedInstance` for a named instance index.
+- Character maps must include a format 4 or 12 subtable under a Unicode encoding. Symbol fonts such as Wingdings return `error.UnsupportedCmap`.
 - `color.Strike` reads one horizontal CBLC strike with index format 1 and CBDT format 17. `sbix.Strikes` reads PNG records only. `colr.Table` reads COLR versions 0 and 1 with the first CPAL palette. The `SVG ` table has no reader.
 - PNG decoding covers non-interlaced images up to 8 bits per channel and `color.side_max` pixels per side.
-- Only `Shaper` and `Outlines` allocate. `Face`, `color`, `sbix`, and `colr` decode into caller buffers, and `shapeSimple` allocates nothing.
-- A style accepts at most 16 settings. An outline holds at most 262,144 points. Damaged fonts fail in bounded time and memory.
+- `Shaper` and `Outlines` allocate. `layout.Plan.init` also allocates for callers that use the layout tables directly. `Face`, `color`, `sbix`, and `colr` decode into caller buffers, and `shapeSimple` allocates nothing.
+- A style accepts at most 16 settings. An outline holds at most 262,144 points.

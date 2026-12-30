@@ -49,23 +49,26 @@ test "split a line into runs" {
     defer shaper.deinit(testing.allocator);
 
     const text = "AБ";
+    var glyphs: std.ArrayList(font.Shaper.Glyph) = .empty;
+    defer glyphs.deinit(testing.allocator);
     var it = (try std.unicode.Utf8View.init(text)).iterator();
-    var storage: [16]font.Shaper.Glyph = undefined;
-    var count: usize = 0;
+    var storage: [64]font.Shaper.Glyph = undefined;
     while (it.i < text.len) {
         const start = it.i;
-        const run: font.Shaper.Run = .next(&it, 16);
-        const glyphs = try shaper.shapeRange(
+        var run: font.Shaper.Run = .next(&it, 16);
+        run.style.features = &.{.{ .tag = "liga".*, .value = 0 }};
+        const shaped = try shaper.shapeRange(
             testing.allocator,
             text,
             .{ .start = start, .end = it.i },
             run,
             &storage,
         );
-        try testing.expect(glyphs.len > 0);
-        count += glyphs.len;
+        try glyphs.appendSlice(testing.allocator, shaped);
     }
-    try testing.expectEqual(@as(usize, 2), count);
+    try testing.expectEqual(@as(usize, 2), glyphs.items.len);
+    try testing.expectEqual(@as(u32, 0), glyphs.items[0].cluster);
+    try testing.expectEqual(@as(u32, 1), glyphs.items[1].cluster);
     try testing.expectError(
         error.MixedScripts,
         shaper.shape(testing.allocator, text, 16, &storage),
