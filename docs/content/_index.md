@@ -242,7 +242,7 @@ defer shaper.deinit(gpa);
 const outlines: font.Outlines = try .init(bytes, 0, &axes);
 ```
 
-Shaping uses HVAR advances for non-default coordinates, MVAR metrics, and feature variations resolved at open. A variable face without HVAR returns `error.UnsupportedFont` for a non-default advance. `Outlines` applies `gvar` deltas for `glyf` faces and CFF2 blends for CFF2 faces.
+Shaping uses HVAR advances for non-default coordinates, MVAR metrics, and feature variations resolved at open. A variable face without HVAR returns `error.UnsupportedFont` for a non-default instance. `Outlines` applies `gvar` deltas for `glyf` faces and CFF2 blends for CFF2 faces.
 
 # Faces and tables
 
