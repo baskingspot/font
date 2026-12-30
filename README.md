@@ -49,7 +49,7 @@ Not implemented:
 ## Install
 
 ```sh
-zig fetch --save git+https://github.com/baskingspot/font
+zig fetch --save https://baskingspot.dev/font/v0.1.0.tar.gz
 ```
 
 ```zig

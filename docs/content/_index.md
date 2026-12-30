@@ -26,7 +26,7 @@ The [API reference](api/) documents every public symbol.
 Add the package to `build.zig.zon`:
 
 ```sh
-zig fetch --save git+https://github.com/baskingspot/font
+zig fetch --save https://baskingspot.dev/font/v0.1.0.tar.gz
 ```
 
 Add the module in `build.zig`:

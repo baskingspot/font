@@ -5,6 +5,8 @@ All notable changes to font are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-30
+
 ### Added
 
 - `Shaper`, `Outlines`, `Face` and the OpenType table readers, moved from Framezero.
