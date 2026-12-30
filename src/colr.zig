@@ -3,6 +3,7 @@
 //! owns cycles, nesting and the cost of a glyph.
 
 const std = @import("std");
+const Io = std.Io;
 const math = std.math;
 const testing = std.testing;
 
@@ -235,7 +236,8 @@ pub const Table = struct {
         if (self.base_count == 0) return null;
         const records = self.bytes[self.bases + 4 ..][0 .. self.base_count * 6];
         const index = search(6, records, glyph) orelse return null;
-        return self.bases + try read(u32, records, index * 6 + 2);
+        return math.add(usize, self.bases, try read(u32, records, index * 6 + 2)) catch
+            return error.InvalidFont;
     }
 
     /// Content outside the box must not render. Null leaves the glyph unbounded.
@@ -255,7 +257,8 @@ pub const Table = struct {
         if (low == 0) return null;
         const record = (low - 1) * 7;
         if (try read(u16, records, record + 2) < glyph) return null;
-        const at = self.clips + try offset24(records, record + 4);
+        const at = math.add(usize, self.clips, try offset24(records, record + 4)) catch
+            return error.InvalidFont;
         const format = try read(u8, self.bytes, at);
         if (format != 1 and format != 2) return error.UnsupportedFont;
         const fields: Fields = try .init(self, at, 9, format == 2);
@@ -283,7 +286,11 @@ pub const Table = struct {
             self.bytes,
             self.list,
         )) return error.InvalidFont;
-        return self.list + try read(u32, self.bytes, self.list + 4 + 4 * @as(usize, index));
+        return math.add(
+            usize,
+            self.list,
+            try read(u32, self.bytes, self.list + 4 + 4 * @as(usize, index)),
+        ) catch return error.InvalidFont;
     }
 
     fn color(self: *const Table, index: u16, alpha: f64, foreground: Foreground) Error!Color {
@@ -349,7 +356,7 @@ pub const Table = struct {
     fn child(self: *const Table, at: usize, field: usize) Error!usize {
         const offset = try offset24(self.bytes, at + field);
         if (offset == 0) return error.InvalidFont;
-        return at + offset;
+        return math.add(usize, at, offset) catch return error.InvalidFont;
     }
 
     fn gradient(
@@ -522,4 +529,461 @@ fn search(comptime size: usize, records: []const u8, glyph: u16) ?usize {
         if (id < glyph) low = middle + 1 else high = middle;
     }
     return null;
+}
+
+fn testCpal() [22]u8 {
+    var bytes: [22]u8 = @splat(0);
+    put16(&bytes, 2, 2); // entries
+    put16(&bytes, 4, 1); // palettes
+    put16(&bytes, 6, 2); // color records
+    put32(&bytes, 8, 14);
+    put16(&bytes, 12, 0);
+    @memcpy(bytes[14..18], &[_]u8{ 10, 20, 30, 255 });
+    @memcpy(bytes[18..22], &[_]u8{ 40, 50, 60, 128 });
+    return bytes;
+}
+
+fn put16(bytes: []u8, at: usize, value: u16) void {
+    std.mem.writeInt(u16, bytes[at..][0..2], value, .big);
+}
+
+fn put24(bytes: []u8, at: usize, value: u24) void {
+    std.mem.writeInt(u24, bytes[at..][0..3], value, .big);
+}
+
+fn put32(bytes: []u8, at: usize, value: u32) void {
+    std.mem.writeInt(u32, bytes[at..][0..4], value, .big);
+}
+
+fn testFont(comptime tags: []const *const [4]u8, comptime tables: []const []const u8) ![]u8 {
+    const plain = ot.Fixture.make();
+    const count = std.mem.readInt(u16, plain[4..6], .big);
+    const shift: u32 = @intCast(12 + 16 * (count + tables.len));
+    var out: Io.Writer.Allocating = .init(testing.allocator);
+    errdefer out.deinit();
+    const w = &out.writer;
+    try w.writeAll(plain[0..4]);
+    try w.writeInt(u16, @intCast(count + tables.len), .big);
+    try w.writeAll(plain[6..12]);
+    for (0..count) |i| {
+        const record = plain[12 + 16 * i ..][0..16];
+        try w.writeAll(record[0..8]);
+        try w.writeInt(u32, shift + std.mem.readInt(u32, record[8..12], .big), .big);
+        try w.writeAll(record[12..16]);
+    }
+    var start = shift + @as(u32, plain.len);
+    for (tags, tables) |tag, table| {
+        try w.writeAll(tag ++ "\x00\x00\x00\x00");
+        try w.writeInt(u32, start, .big);
+        try w.writeInt(u32, @intCast(table.len), .big);
+        start += @intCast(table.len);
+    }
+    try w.writeAll(&plain);
+    for (tables) |table| try w.writeAll(table);
+    return out.toOwnedSlice();
+}
+
+fn expectColor(actual: Color, expected: [4]f32) !void {
+    try testing.expectApproxEqAbs(expected[0], actual[0], 1e-5);
+    try testing.expectApproxEqAbs(expected[1], actual[1], 1e-5);
+    try testing.expectApproxEqAbs(expected[2], actual[2], 1e-5);
+    try testing.expectApproxEqAbs(expected[3], actual[3], 1e-5);
+}
+
+fn expectPoint(actual: Point, expected: [2]f64) !void {
+    try testing.expectApproxEqAbs(expected[0], actual[0], 1e-9);
+    try testing.expectApproxEqAbs(expected[1], actual[1], 1e-9);
+}
+
+test "COLR version 0 layers, foreground, and Table.open" {
+    var colr: [28]u8 = @splat(0);
+    put16(&colr, 0, 0); // version
+    put16(&colr, 2, 1); // base glyph records
+    put32(&colr, 4, 14);
+    put32(&colr, 8, 20);
+    put16(&colr, 12, 2); // layer records
+    put16(&colr, 14, 1); // glyph 1
+    put16(&colr, 16, 0);
+    put16(&colr, 18, 2);
+    put16(&colr, 20, 2);
+    put16(&colr, 22, 0);
+    put16(&colr, 24, 3);
+    put16(&colr, 26, 0xffff);
+
+    const cpal = testCpal();
+    var used = false;
+    const foreground: Foreground = .{
+        .color = .{ 0.25, 0.5, 0.75, 1 },
+        .used = &used,
+    };
+    const table: Table = try .init(&colr, &cpal, 3, &.{});
+    switch (try table.root(1)) {
+        .records => |records| {
+            try testing.expectEqual(@as(usize, 0), records.next);
+            try testing.expectEqual(@as(usize, 2), records.end);
+        },
+        else => return error.TestUnexpectedResult,
+    }
+    switch (try table.root(9)) {
+        .outline => |glyph| try testing.expectEqual(@as(u16, 9), glyph),
+        else => return error.TestUnexpectedResult,
+    }
+    try testing.expect((try table.clip(1)) == null);
+    try testing.expectError(error.InvalidFont, table.listed(0));
+    const first = try table.layer(0, foreground);
+    try testing.expectEqual(@as(u16, 2), first.glyph);
+    try testing.expect(!used);
+    try expectColor(first.color, .{ 10.0 / 255, 20.0 / 255, 30.0 / 255, 1 });
+    const second = try table.layer(1, foreground);
+    try testing.expectEqual(@as(u16, 3), second.glyph);
+    try testing.expect(used);
+    try expectColor(second.color, .{ 0.25, 0.5, 0.75, 1 });
+
+    const colr_bytes: []const u8 = &colr;
+    const cpal_bytes: []const u8 = &cpal;
+    const tables = [_][]const u8{ colr_bytes, cpal_bytes };
+    const bytes = try testFont(&.{ "COLR", "CPAL" }, &tables);
+    defer testing.allocator.free(bytes);
+    const opened: Table = try .open(bytes, 0, 3, &.{});
+    try testing.expectEqual(@as(u16, 2), (try opened.layer(0, foreground)).glyph);
+}
+
+const colr1_len = 280;
+
+fn testColr1() [colr1_len]u8 {
+    var bytes: [colr1_len]u8 = @splat(0);
+    // Version 1 header, with BaseGlyphList, LayerList, and ClipList.
+    put16(&bytes, 0, 1);
+    put16(&bytes, 2, 0);
+    put32(&bytes, 4, 0);
+    put32(&bytes, 8, 0);
+    put16(&bytes, 12, 0);
+    put32(&bytes, 14, 34);
+    put32(&bytes, 18, 50);
+    put32(&bytes, 22, 58);
+    put32(&bytes, 26, 0);
+    put32(&bytes, 30, 0);
+
+    // BaseGlyphList: glyphs 1 and 2, sorted.
+    put32(&bytes, 34, 2);
+    put16(&bytes, 38, 1);
+    put32(&bytes, 40, 36); // 70
+    put16(&bytes, 44, 2);
+    put32(&bytes, 46, 133); // 167
+
+    // LayerList: one paint, the solid at 76.
+    put32(&bytes, 50, 1);
+    put32(&bytes, 54, 26);
+
+    // ClipList: glyphs 1 through 3, box at 270.
+    bytes[58] = 1;
+    put32(&bytes, 59, 1);
+    put16(&bytes, 63, 1);
+    put16(&bytes, 65, 3);
+    put24(&bytes, 67, 212);
+
+    // PaintColrLayers at 70.
+    bytes[70] = 1;
+    bytes[71] = 2;
+    put32(&bytes, 72, 0);
+    // PaintSolid at 76.
+    bytes[76] = 2;
+    put16(&bytes, 77, 0);
+    put16(&bytes, 79, 16384);
+    // PaintVarSolid at 81, with no var index.
+    bytes[81] = 3;
+    put16(&bytes, 82, 1);
+    put16(&bytes, 84, 8192);
+    put32(&bytes, 86, 0xffffffff);
+    // PaintLinearGradient at 90 and ColorLine at 106.
+    bytes[90] = 4;
+    put24(&bytes, 91, 16);
+    put16(&bytes, 94, 0);
+    put16(&bytes, 96, 0);
+    put16(&bytes, 98, 10);
+    put16(&bytes, 100, 0);
+    put16(&bytes, 102, 10);
+    put16(&bytes, 104, 20);
+    bytes[106] = 0;
+    put16(&bytes, 107, 1);
+    put16(&bytes, 109, 8192);
+    put16(&bytes, 111, 0);
+    put16(&bytes, 113, 16384);
+    // PaintRadialGradient at 115 and ColorLine at 131.
+    bytes[115] = 6;
+    put24(&bytes, 116, 16);
+    put16(&bytes, 119, 1);
+    put16(&bytes, 121, 2);
+    put16(&bytes, 123, 100);
+    put16(&bytes, 125, 3);
+    put16(&bytes, 127, 4);
+    put16(&bytes, 129, 200);
+    bytes[131] = 0;
+    put16(&bytes, 132, 1);
+    put16(&bytes, 134, 0);
+    put16(&bytes, 136, 0);
+    put16(&bytes, 138, 16384);
+    // PaintSweepGradient at 140 and ColorLine at 152.
+    bytes[140] = 8;
+    put24(&bytes, 141, 12);
+    put16(&bytes, 144, 5);
+    put16(&bytes, 146, 6);
+    put16(&bytes, 148, 0);
+    put16(&bytes, 150, 16384);
+    bytes[152] = 1;
+    put16(&bytes, 153, 1);
+    put16(&bytes, 155, 0);
+    put16(&bytes, 157, 0);
+    put16(&bytes, 159, 16384);
+    // PaintGlyph at 161, PaintColrGlyph at 167.
+    bytes[161] = 10;
+    put24(&bytes, 162, 1);
+    put16(&bytes, 165, 2);
+    bytes[167] = 11;
+    put16(&bytes, 168, 1);
+    // PaintTransform at 170, matrix at 177.
+    bytes[170] = 12;
+    put24(&bytes, 171, 1);
+    put24(&bytes, 174, 7);
+    put32(&bytes, 177, 65536);
+    put32(&bytes, 181, 0);
+    put32(&bytes, 185, 0);
+    put32(&bytes, 189, 65536);
+    put32(&bytes, 193, 65536);
+    put32(&bytes, 197, 0);
+    // PaintTranslate at 201, PaintScale at 209, PaintScaleAroundCenter at 217.
+    bytes[201] = 14;
+    put24(&bytes, 202, 1);
+    put16(&bytes, 205, 10);
+    put16(&bytes, 207, @bitCast(@as(i16, -20)));
+    bytes[209] = 16;
+    put24(&bytes, 210, 1);
+    put16(&bytes, 213, 8192);
+    put16(&bytes, 215, 24576);
+    bytes[217] = 18;
+    put24(&bytes, 218, 1);
+    put16(&bytes, 221, 8192);
+    put16(&bytes, 223, 16384);
+    put16(&bytes, 225, 100);
+    put16(&bytes, 227, 200);
+    // PaintScaleUniform at 229, PaintRotate at 235, PaintSkew at 241.
+    bytes[229] = 20;
+    put24(&bytes, 230, 1);
+    put16(&bytes, 233, 16384);
+    bytes[235] = 24;
+    put24(&bytes, 236, 1);
+    put16(&bytes, 239, 4096);
+    bytes[241] = 28;
+    put24(&bytes, 242, 1);
+    put16(&bytes, 245, 4096);
+    put16(&bytes, 247, 0);
+    // PaintSkewAroundCenter at 249, PaintComposite at 261.
+    bytes[249] = 30;
+    put24(&bytes, 250, 1);
+    put16(&bytes, 253, 4096);
+    put16(&bytes, 255, 0);
+    put16(&bytes, 257, 100);
+    put16(&bytes, 259, 200);
+    bytes[261] = 32;
+    put24(&bytes, 262, 1);
+    bytes[265] = 3;
+    put24(&bytes, 266, 1);
+    // ClipBox format 1 at 270.
+    bytes[270] = 1;
+    put16(&bytes, 271, @bitCast(@as(i16, -10)));
+    put16(&bytes, 273, @bitCast(@as(i16, -20)));
+    put16(&bytes, 275, 30);
+    put16(&bytes, 277, 40);
+    return bytes;
+}
+
+test "COLR version 1 paints, clip boxes, and listing" {
+    var colr = testColr1();
+    const cpal = testCpal();
+    var used = false;
+    const foreground: Foreground = .{ .color = .{ 1, 1, 1, 1 }, .used = &used };
+    const table: Table = try .init(&colr, &cpal, 4, &.{});
+    var stops: [2]Stop = undefined;
+
+    switch (try table.root(1)) {
+        .reference => |ref| {
+            try testing.expectEqual(@as(u16, 1), ref.id);
+            try testing.expectEqual(@as(usize, 70), ref.child);
+        },
+        else => return error.TestUnexpectedResult,
+    }
+    switch (try table.root(9)) {
+        .outline => |glyph| try testing.expectEqual(@as(u16, 9), glyph),
+        else => return error.TestUnexpectedResult,
+    }
+    try testing.expectEqual(@as(usize, 76), try table.listed(0));
+    try testing.expectError(error.InvalidFont, table.listed(1));
+    try testing.expect((try table.clip(0)) == null);
+    try testing.expect((try table.clip(4)) == null);
+    const box = (try table.clip(1)).?;
+    try expectPoint(box.min, .{ -10, -20 });
+    try expectPoint(box.max, .{ 30, 40 });
+
+    switch (try table.node(70, foreground, &stops)) {
+        .layers => |layers| {
+            try testing.expectEqual(@as(u32, 0), layers.next);
+            try testing.expectEqual(@as(u32, 2), layers.end);
+        },
+        else => return error.TestUnexpectedResult,
+    }
+    switch (try table.node(76, foreground, &stops)) {
+        .solid => |color| try expectColor(color, .{ 10.0 / 255, 20.0 / 255, 30.0 / 255, 1 }),
+        else => return error.TestUnexpectedResult,
+    }
+    switch (try table.node(81, foreground, &stops)) {
+        .solid => |color| try expectColor(color, .{
+            40.0 / 255,
+            50.0 / 255,
+            60.0 / 255,
+            128.0 / 255 * 0.5,
+        }),
+        else => return error.TestUnexpectedResult,
+    }
+    switch (try table.node(90, foreground, &stops)) {
+        .linear => |paint| {
+            try expectPoint(paint.p0, .{ 0, 0 });
+            try expectPoint(paint.p1, .{ 10, 0 });
+            try expectPoint(paint.p2, .{ 10, 20 });
+            try testing.expectEqual(Extend.pad, paint.line.extend);
+            try testing.expectEqual(@as(usize, 1), paint.line.stops.len);
+            try testing.expectApproxEqAbs(@as(f32, 0.5), paint.line.stops[0].offset, 1e-6);
+            try expectColor(paint.line.stops[0].color, .{ 10.0 / 255, 20.0 / 255, 30.0 / 255, 1 });
+        },
+        else => return error.TestUnexpectedResult,
+    }
+    switch (try table.node(115, foreground, &stops)) {
+        .radial => |paint| {
+            try expectPoint(paint.c0, .{ 1, 2 });
+            try testing.expectEqual(@as(f64, 100), paint.r0);
+            try expectPoint(paint.c1, .{ 3, 4 });
+            try testing.expectEqual(@as(f64, 200), paint.r1);
+            try testing.expectEqual(@as(usize, 1), paint.line.stops.len);
+        },
+        else => return error.TestUnexpectedResult,
+    }
+    switch (try table.node(140, foreground, &stops)) {
+        .sweep => |paint| {
+            try expectPoint(paint.center, .{ 5, 6 });
+            try testing.expectApproxEqAbs(@as(f64, 0.5), paint.start, 1e-6);
+            try testing.expectApproxEqAbs(@as(f64, 1), paint.end, 1e-6);
+            try testing.expectEqual(Extend.repeat, paint.line.extend);
+        },
+        else => return error.TestUnexpectedResult,
+    }
+    switch (try table.node(161, foreground, &stops)) {
+        .glyph => |glyph| {
+            try testing.expectEqual(@as(u16, 2), glyph.id);
+            try testing.expectEqual(@as(usize, 162), glyph.child);
+        },
+        else => return error.TestUnexpectedResult,
+    }
+    switch (try table.node(167, foreground, &stops)) {
+        .reference => |ref| {
+            try testing.expectEqual(@as(u16, 1), ref.id);
+            try testing.expectEqual(@as(usize, 70), ref.child);
+        },
+        else => return error.TestUnexpectedResult,
+    }
+    switch (try table.node(170, foreground, &stops)) {
+        .transform => |paint| {
+            try testing.expectEqual(@as(f64, 1), paint.matrix.xx);
+            try testing.expectEqual(@as(f64, 1), paint.matrix.dx);
+            try testing.expectEqual(@as(usize, 171), paint.child);
+        },
+        else => return error.TestUnexpectedResult,
+    }
+    switch (try table.node(201, foreground, &stops)) {
+        .transform => |paint| {
+            try testing.expectEqual(@as(f64, 10), paint.matrix.dx);
+            try testing.expectEqual(@as(f64, -20), paint.matrix.dy);
+            try testing.expectEqual(@as(usize, 202), paint.child);
+        },
+        else => return error.TestUnexpectedResult,
+    }
+    switch (try table.node(209, foreground, &stops)) {
+        .transform => |paint| {
+            try testing.expectEqual(@as(f64, 0.5), paint.matrix.xx);
+            try testing.expectEqual(@as(f64, 1.5), paint.matrix.yy);
+            try testing.expectEqual(@as(usize, 210), paint.child);
+        },
+        else => return error.TestUnexpectedResult,
+    }
+    switch (try table.node(217, foreground, &stops)) {
+        .transform => |paint| {
+            try testing.expectEqual(@as(f64, 0.5), paint.matrix.xx);
+            try testing.expectEqual(@as(f64, 1), paint.matrix.yy);
+            try testing.expectEqual(@as(f64, 50), paint.matrix.dx);
+            try testing.expectEqual(@as(f64, 0), paint.matrix.dy);
+        },
+        else => return error.TestUnexpectedResult,
+    }
+    switch (try table.node(229, foreground, &stops)) {
+        .transform => |paint| {
+            try testing.expectEqual(@as(f64, 1), paint.matrix.xx);
+            try testing.expectEqual(@as(f64, 1), paint.matrix.yy);
+        },
+        else => return error.TestUnexpectedResult,
+    }
+    switch (try table.node(235, foreground, &stops)) {
+        .transform => |paint| {
+            try testing.expectApproxEqAbs(@cos(0.25 * math.pi), paint.matrix.xx, 1e-9);
+            try testing.expectApproxEqAbs(@sin(0.25 * math.pi), paint.matrix.yx, 1e-9);
+            try testing.expectApproxEqAbs(-@sin(0.25 * math.pi), paint.matrix.xy, 1e-9);
+            try testing.expectApproxEqAbs(@cos(0.25 * math.pi), paint.matrix.yy, 1e-9);
+        },
+        else => return error.TestUnexpectedResult,
+    }
+    switch (try table.node(241, foreground, &stops)) {
+        .transform => |paint| {
+            try testing.expectApproxEqAbs(@as(f64, 1), paint.matrix.xx, 1e-9);
+            try testing.expectApproxEqAbs(@as(f64, -1), paint.matrix.xy, 1e-9);
+            try testing.expectEqual(@as(f64, 0), paint.matrix.yx);
+        },
+        else => return error.TestUnexpectedResult,
+    }
+    switch (try table.node(249, foreground, &stops)) {
+        .transform => |paint| {
+            try testing.expectApproxEqAbs(@as(f64, -1), paint.matrix.xy, 1e-9);
+            try testing.expectApproxEqAbs(@as(f64, 200), paint.matrix.dx, 1e-9);
+            try testing.expectApproxEqAbs(@as(f64, 0), paint.matrix.dy, 1e-9);
+        },
+        else => return error.TestUnexpectedResult,
+    }
+    switch (try table.node(261, foreground, &stops)) {
+        .composite => |paint| {
+            try testing.expectEqual(@as(usize, 262), paint.source);
+            try testing.expectEqual(Mode.source_over, paint.mode);
+            try testing.expectEqual(@as(usize, 266), paint.backdrop);
+        },
+        else => return error.TestUnexpectedResult,
+    }
+
+    const colr_bytes: []const u8 = &colr;
+    const cpal_bytes: []const u8 = &cpal;
+    const tables = [_][]const u8{ colr_bytes, cpal_bytes };
+    const bytes = try testFont(&.{ "COLR", "CPAL" }, &tables);
+    defer testing.allocator.free(bytes);
+    const opened: Table = try .open(bytes, 0, 4, &.{});
+    try testing.expectEqual(@as(usize, 76), try opened.listed(0));
+}
+
+test "Affine composition, inversion, and flat matrices" {
+    const identity = Affine.identity;
+    const matrix: Affine = .{ .xx = 2, .yx = 0, .xy = 0, .yy = 4, .dx = 1, .dy = -2 };
+    try expectPoint(identity.apply(.{ 3, 4 }), .{ 3, 4 });
+    try expectPoint(matrix.apply(.{ 3, 4 }), .{ 7, 14 });
+    const composed: Affine = .compose(identity, matrix);
+    try testing.expectEqual(matrix, composed);
+    const inverse = Affine.inverse(matrix).?;
+    try testing.expectEqual(@as(f64, 0.5), inverse.xx);
+    try testing.expectEqual(@as(f64, 0.25), inverse.yy);
+    try testing.expectEqual(@as(f64, -0.5), inverse.dx);
+    try testing.expectEqual(@as(f64, 0.5), inverse.dy);
+    const flat: Affine = .{ .xx = 0, .yx = 0, .xy = 0, .yy = 0, .dx = 0, .dy = 0 };
+    try testing.expect(Affine.inverse(flat) == null);
 }

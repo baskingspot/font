@@ -2,6 +2,7 @@
 //! for the same glyphs. A glyph without an image has no color here.
 
 const std = @import("std");
+const Io = std.Io;
 const testing = std.testing;
 
 const color = @import("color.zig");
@@ -211,4 +212,53 @@ test "a glyph uses the nearest larger strike that has it and follows duplicates"
     const moved = try strikes.render(try strikes.pick(1, 40), &scratch, &out);
     try testing.expectEqual(5 + 2, moved.left);
     try testing.expectEqual(-1 + 1, moved.top);
+}
+
+fn testFont(comptime tags: []const *const [4]u8, comptime tables: []const []const u8) ![]u8 {
+    const plain = ot.Fixture.make();
+    const count = std.mem.readInt(u16, plain[4..6], .big);
+    const shift: u32 = @intCast(12 + 16 * (count + tables.len));
+    var out: Io.Writer.Allocating = .init(testing.allocator);
+    errdefer out.deinit();
+    const w = &out.writer;
+    try w.writeAll(plain[0..4]);
+    try w.writeInt(u16, @intCast(count + tables.len), .big);
+    try w.writeAll(plain[6..12]);
+    for (0..count) |i| {
+        const record = plain[12 + 16 * i ..][0..16];
+        try w.writeAll(record[0..8]);
+        try w.writeInt(u32, shift + std.mem.readInt(u32, record[8..12], .big), .big);
+        try w.writeAll(record[12..16]);
+    }
+    var start = shift + @as(u32, plain.len);
+    for (tags, tables) |tag, table| {
+        try w.writeAll(tag ++ "\x00\x00\x00\x00");
+        try w.writeInt(u32, start, .big);
+        try w.writeInt(u32, @intCast(table.len), .big);
+        start += @intCast(table.len);
+    }
+    try w.writeAll(&plain);
+    for (tables) |table| try w.writeAll(table);
+    return out.toOwnedSlice();
+}
+
+test "Strikes.init opens sbix from an sfnt and reports a missing table" {
+    const record = "\x00\x00\x00\x00png \x00";
+    var storage: [128]u8 = undefined;
+    const table = build(&storage, &.{
+        .{ .ppem = 16, .records = .{ record, record, record } },
+    });
+    const sbix_bytes: []const u8 = table;
+    const tables = [_][]const u8{sbix_bytes};
+    const bytes = try testFont(&.{"sbix"}, &tables);
+    defer testing.allocator.free(bytes);
+    const strikes: Strikes = try .init(bytes, 0);
+    try testing.expectEqual(@as(usize, 1), strikes.count);
+    try testing.expectEqual(@as(u16, 3), strikes.glyph_count);
+    const picked = try strikes.pick(1, 10);
+    try testing.expectEqual(@as(u16, 16), picked.ppem);
+    try testing.expectEqual(@as(u16, 1), picked.glyph);
+
+    const plain = ot.Fixture.make();
+    try testing.expectError(error.MissingTable, Strikes.init(&plain, 0));
 }

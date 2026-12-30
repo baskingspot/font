@@ -728,6 +728,7 @@ fn nominalAdvance(self: *const Shaper, id: u16) !u16 {
 
 /// Stands for a cluster that no face can shape.
 pub fn missingGlyph(self: *const Shaper, cluster: u32, ppem: u16) !Glyph {
+    if (ppem == 0) return error.InvalidPpem;
     const scale = self.pixelScale(ppem);
     if (scale > scale_max) return error.UnsupportedShaping;
     const advance = self.nominalAdvance(0) catch return error.UnsupportedShaping;
@@ -837,7 +838,7 @@ fn nominal(face: *const ot.Face, scalar: u21) !u16 {
     return switch (scalar) {
         0x80...0x9f, 0x385 => error.UnsupportedLayout,
         0x1f71...0x1fff => error.UnsupportedLayout,
-        0x2028, 0x2029, 0x2065, 0x219a...0x22ed, 0x2adc => error.UnsupportedLayout,
+        0x2028, 0x2029, 0x2065, 0x2adc => error.UnsupportedLayout,
         0xfff9...0xfffb => error.UnsupportedLayout,
         0x11000...0x16fff,
         0x1bca0...0x1bca3,
@@ -2151,6 +2152,22 @@ test "MVAR affects line metrics even without an explicit instance" {
     try testing.expectEqual(1699, (try shaper.metrics(32)).ascender);
 }
 
+test "MVAR changes above the metric cap are refused" {
+    const bytes = try testFont();
+    defer testing.allocator.free(bytes);
+    try variableFont(bytes, .MVAR, 0);
+    const face: ot.Face = try .init(bytes);
+    const mvar = @constCast(try face.table("MVAR"));
+    // One 8-byte record, one data row with a 16-bit delta at byte 56.
+    std.mem.writeInt(i16, mvar[56..58], 32001, .big);
+    try testing.expectError(error.UnsupportedLayout, init(bytes, 0));
+    std.mem.writeInt(i16, mvar[56..58], 32000, .big);
+    var shaper = try init(bytes, 0);
+    defer shaper.deinit(testing.allocator);
+    // 2048 units per em: scale 128 is 4096 ppem.
+    try testing.expectEqual((1901 + 32000) * 128, (try shaper.metrics(4096)).ascender);
+}
+
 test "MVAR keeps fractional named instance deltas until scaling" {
     const bytes = try testFont();
     defer testing.allocator.free(bytes);
@@ -2481,6 +2498,8 @@ test "missing scalars keep .notdef advances" {
     // this font lacks the acute accent for another "Á".
     for ([_][]const u8{
         "A→B",
+        "A⇒B",
+        "A∈B",
         "B…",
         "A№A",
         "漢字",
@@ -2509,6 +2528,32 @@ test "missing scalars keep .notdef advances" {
     );
     try testing.expectEqualSlices(Glyph, &before, &out);
     try testing.expectError(error.UnsupportedPpem, shaper.metrics(2001));
+}
+
+test "missingGlyph reports invalid ppem and the .notdef advance" {
+    const bytes = cffFixture();
+    var shaper = try init(&bytes, 0);
+    defer shaper.deinit(testing.allocator);
+    try testing.expectError(error.InvalidPpem, shaper.missingGlyph(7, 0));
+    const missing = try shaper.missingGlyph(7, 13);
+    try testing.expectEqual(Glyph{
+        .id = 0,
+        .cluster = 7,
+        .x_advance = 333,
+        .y_advance = 0,
+        .x_offset = 0,
+        .y_offset = 0,
+    }, missing);
+    try testing.expectError(error.UnsupportedShaping, shaper.missingGlyph(7, 2001));
+}
+
+test "isolate and invisible character queries" {
+    try testing.expect(isIsolate(0x2067));
+    try testing.expect(!isIsolate(0x00ad));
+    try testing.expect(!isIsolate('a'));
+    try testing.expect(isInvisible(0x2067));
+    try testing.expect(isInvisible(0x00ad));
+    try testing.expect(!isInvisible('a'));
 }
 
 test "a missing mark has no width unless the font classifies its glyphs" {
