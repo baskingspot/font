@@ -5,15 +5,26 @@
 default:
     @just --list
 
-[doc("Unit tests, which compare shaping with the HarfBuzz and fonts of the dev shell")]
+[doc("Unit tests, with the comparison to HarfBuzz and the fonts of the dev shell; args pass to the runner")]
 [group("test")]
-test:
-    zig build test --summary all
+test *ARGS:
+    zig build test --summary all {{ ARGS }}
 
-[doc("Lint Zig, Nix, Markdown, the workflows, and this justfile: ziglint (rules and fmt), nix fmt, oxfmt, actionlint, zizmor, and just --fmt")]
+[doc("Run the benchmarks through testingx's Go benchmark engine (fast); args pass through: just bench --benchtime=250ms --filter=Shaper")]
+[group("bench")]
+bench *ARGS:
+    zig build bench -- {{ ARGS }}
+
+[doc("Run every benchmark once: proves the suite builds and runs, without measuring")]
+[group("bench")]
+bench-smoke:
+    zig build bench -- --benchtime=8x --count=1 --no-env
+
+[doc("Lint Zig, Nix, Markdown, the workflows, and this justfile: ziglint (rules and fmt), baskingspot-lint, nix fmt, oxfmt, actionlint, zizmor, and just --fmt")]
 [group("lint")]
 lint:
     ziglint
+    baskingspot-lint src
     ziglint fmt --check src build.zig
     nix fmt -- --ci
     oxfmt --check README.md AGENTS.md .github
@@ -31,4 +42,4 @@ fmt:
 
 [doc("Everything CI runs")]
 [group("ci")]
-ci: test lint
+ci: test bench-smoke lint
