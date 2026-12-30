@@ -788,7 +788,7 @@ fn testColr1() [colr1_len]u8 {
     bytes[261] = 32;
     put24(&bytes, 262, 1);
     bytes[265] = 3;
-    put24(&bytes, 266, 1);
+    put24(&bytes, 266, 7);
     // ClipBox format 1 at 270.
     bytes[270] = 1;
     put16(&bytes, 271, @bitCast(@as(i16, -10)));
@@ -965,7 +965,8 @@ test "COLR version 1 paints, clip boxes, and listing" {
         .composite => |paint| {
             try testing.expectEqual(@as(usize, 262), paint.source);
             try testing.expectEqual(Mode.source_over, paint.mode);
-            try testing.expectEqual(@as(usize, 266), paint.backdrop);
+            // Both offsets count from the start of PaintComposite.
+            try testing.expectEqual(@as(usize, 268), paint.backdrop);
         },
         else => return error.TestUnexpectedResult,
     }
