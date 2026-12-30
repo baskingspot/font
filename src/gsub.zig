@@ -205,7 +205,7 @@ pub const Substituter = struct {
             var positions: [matcher.input_max]u32 = undefined;
             const inputs = try m.matchInput(
                 .glyph,
-                .{ .bytes = rule[4..][0 .. 2 * (letters - 1)] },
+                .init(rule[4..][0 .. 2 * (letters - 1)], &.{}),
                 &positions,
             ) orelse
                 continue;

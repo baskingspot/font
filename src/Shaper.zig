@@ -295,7 +295,7 @@ fn planFor(self: *Shaper, gpa: Allocator, run: Run) !*const Plan {
         .direction = run.direction,
         .style = undefined,
         .settings = undefined,
-        .gsub = if (self.gsub) |table| try .init(gpa, .gsub, table, locale, requested) else .{},
+        .gsub = if (self.gsub) |table| try .init(gpa, .gsub, table, locale, requested) else .empty,
         .gpos = null,
         .places_marks = switch (script) {
             .Hebrew => requests(requested, "mark") and try self.offers(locale, "mark"),
@@ -561,7 +561,7 @@ pub fn unitMetrics(self: *const Shaper) !UnitMetrics {
     const change: deltas.Mvar = if (self.mvar_table) |table|
         try .initAll(table, self.normalized[0..self.axes])
     else
-        .{};
+        .zero;
     var result: UnitMetrics = .{
         .line = self.lineUnits(),
         .underline = null,
