@@ -1,13 +1,15 @@
 //! Examples for the guide, compiled as a separate consumer of the font package.
 
 const std = @import("std");
+const print = std.debug.print;
+const Io = std.Io;
 const testing = std.testing;
 
 const font = @import("font");
 
 fn readFont(name: []const u8) ![]u8 {
     const root = testing.environ.getPosix("TEST_FONTS") orelse "/usr/share/fonts/truetype";
-    const dir = try std.Io.Dir.cwd().openDir(testing.io, root, .{});
+    const dir = try Io.Dir.cwd().openDir(testing.io, root, .{});
     defer dir.close(testing.io);
     return dir.readFileAlloc(
         testing.io,
@@ -15,7 +17,7 @@ fn readFont(name: []const u8) ![]u8 {
         testing.allocator,
         .limited(32 << 20),
     ) catch |err| {
-        std.debug.print("cannot read {s}/{s}\n", .{ root, name });
+        print("cannot read {s}/{s}\n", .{ root, name });
         return err;
     };
 }
