@@ -32,6 +32,13 @@
     // Once all dependencies are fetched, `zig build` no longer requires
     // internet connectivity.
     .dependencies = .{
+        // The test runner and the bench engine. Lazy: only the root build uses
+        // it, and build.zig returns before this is fetched for a consumer.
+        .testingx = .{
+            .url = "https://baskingspot.dev/testingx/v0.7.0.tar.gz",
+            .hash = "testingx-0.7.0-ib95-4v2AwAmagq2tdbOY0n26AVoHg3I8o-B04Dgstum",
+            .lazy = true,
+        },
         .text = .{
             .url = "git+https://github.com/baskingspot/text#da49cf1ce70fc8c9ac580629fc029c505e7b4b48",
             .hash = "text-0.0.0-Aw0luSd5FADxjVWVzYmarwgC0Qpza3AghKe2q7CrOZ_S",
