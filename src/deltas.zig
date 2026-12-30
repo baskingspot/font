@@ -214,10 +214,7 @@ pub const Mvar = struct {
                 },
             };
             if (store == null) store = try .init(bytes[offset..], coords);
-            const change = try store.?.delta(try read(u32, record, 4));
-            // Like anchors in gpos.zig, so that a scaled metric fits an i32.
-            if (@abs(change) > 32000) return error.UnsupportedLayout;
-            metric.* = change;
+            metric.* = try store.?.delta(try read(u32, record, 4));
         }
         return result;
     }
@@ -315,42 +312,33 @@ test "MVAR selects horizontal rows by tag, skips extensions and preserves fracti
     try testing.expectError(error.LayoutTooComplex, Mvar.init(&bytes, coords));
 }
 
-test "MVAR changes stay within the scaled metric range" {
+test "MVAR keeps large deltas for metrics that can represent them" {
     var fields = [_]u16{
         1,      0,      0,     8,  1, 20,
         0x6861, 0x7363, 0,     0,  1, 0,
         12,     1,      0,     22, 1, 1,
         0,      16384,  16384, 1,  1, 1,
-        0,      32000,
+        0,      32767,
     };
     var bytes: [fields.len * 2]u8 = undefined;
     for (fields, 0..) |value, i| std.mem.writeInt(u16, bytes[2 * i ..][0..2], value, .big);
     const coords = &[_]i16{16384};
     const line: Mvar = try .init(&bytes, coords);
-    try testing.expectEqual(@as(f32, 32000), line.ascender);
+    try testing.expectEqual(@as(f32, 32767), line.ascender);
     const all: Mvar = try .initAll(&bytes, coords);
-    try testing.expectEqual(@as(f32, 32000), all.ascender);
+    try testing.expectEqual(@as(f32, 32767), all.ascender);
 
-    fields[fields.len - 1] = 32001;
+    fields[fields.len - 1] = @bitCast(@as(i16, -32768));
     for (fields, 0..) |value, i| std.mem.writeInt(u16, bytes[2 * i ..][0..2], value, .big);
-    try testing.expectError(error.UnsupportedLayout, Mvar.init(&bytes, coords));
-    try testing.expectError(error.UnsupportedLayout, Mvar.initAll(&bytes, coords));
+    try testing.expectEqual(@as(f32, -32768), (try Mvar.init(&bytes, coords)).ascender);
 
-    fields[fields.len - 1] = @bitCast(@as(i16, -32001));
-    for (fields, 0..) |value, i| std.mem.writeInt(u16, bytes[2 * i ..][0..2], value, .big);
-    try testing.expectError(error.UnsupportedLayout, Mvar.init(&bytes, coords));
-    try testing.expectError(error.UnsupportedLayout, Mvar.initAll(&bytes, coords));
-
-    // A non-line metric is only read by initAll, which bounds it too.
-    fields[fields.len - 1] = 32001;
+    // A non-line metric is skipped by init and read by initAll.
+    fields[fields.len - 1] = 32767;
     fields[6] = 0x7868;
     fields[7] = 0x6774; // xhgt
     for (fields, 0..) |value, i| std.mem.writeInt(u16, bytes[2 * i ..][0..2], value, .big);
     try testing.expectEqual(Mvar.zero, try Mvar.init(&bytes, coords));
-    try testing.expectError(error.UnsupportedLayout, Mvar.initAll(&bytes, coords));
-    fields[fields.len - 1] = 32000;
-    for (fields, 0..) |value, i| std.mem.writeInt(u16, bytes[2 * i ..][0..2], value, .big);
-    try testing.expectEqual(@as(f32, 32000), (try Mvar.initAll(&bytes, coords)).x_height);
+    try testing.expectEqual(@as(f32, 32767), (try Mvar.initAll(&bytes, coords)).x_height);
 }
 
 test "HVAR maps outer and inner indices, repeats the last entry and bounds selected rows" {

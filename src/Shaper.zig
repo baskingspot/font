@@ -530,9 +530,9 @@ pub fn metrics(self: *const Shaper, ppem: u16) !Metrics {
     if (scale > scale_max) return error.UnsupportedPpem;
     const line = self.lineUnits();
     return .{
-        .ascender = scaled(line.ascender, scale),
-        .descender = scaled(line.descender, scale),
-        .line_gap = scaled(line.line_gap, scale),
+        .ascender = try scaled(line.ascender, scale),
+        .descender = try scaled(line.descender, scale),
+        .line_gap = try scaled(line.line_gap, scale),
     };
 }
 
@@ -616,8 +616,13 @@ fn lineUnits(self: *const Shaper) UnitMetrics.Line {
     };
 }
 
-fn scaled(value: f32, scale: f32) i32 {
-    return @intFromFloat(@floor(value * scale + 0.5));
+fn scaled(value: f32, scale: f32) !i32 {
+    const rounded = @floor(value * scale + 0.5);
+    // 2^31 is one past maxInt(i32), and the largest f32 below it still fits.
+    const limit: f32 = 2147483648.0;
+    if (!std.math.isFinite(rounded) or rounded >= limit or rounded < -limit)
+        return error.UnsupportedPpem;
+    return @intFromFloat(rounded);
 }
 
 /// Returns the visual-order prefix of out. Errors leave out untouched.
@@ -835,10 +840,12 @@ fn nominal(face: *const ot.Face, scalar: u21) !u16 {
     }
     if (ot.normalize.original(scalar)) |same| return nominal(face, same);
     if (ot.normalize.decomposes(scalar)) return error.MissingComposite;
+    // Characters that decompose went to MissingComposite above; only
+    // characters that cannot be spelled in parts are refused here.
     return switch (scalar) {
         0x80...0x9f, 0x385 => error.UnsupportedLayout,
         0x1f71...0x1fff => error.UnsupportedLayout,
-        0x2028, 0x2029, 0x2065, 0x2adc => error.UnsupportedLayout,
+        0x2028, 0x2029, 0x2065 => error.UnsupportedLayout,
         0xfff9...0xfffb => error.UnsupportedLayout,
         0x11000...0x16fff,
         0x1bca0...0x1bca3,
@@ -2152,20 +2159,23 @@ test "MVAR affects line metrics even without an explicit instance" {
     try testing.expectEqual(1699, (try shaper.metrics(32)).ascender);
 }
 
-test "MVAR changes above the metric cap are refused" {
+test "metrics only reject scaled values outside i32" {
     const bytes = try testFont();
     defer testing.allocator.free(bytes);
-    try variableFont(bytes, .MVAR, 0);
-    const face: ot.Face = try .init(bytes);
-    const mvar = @constCast(try face.table("MVAR"));
-    // One 8-byte record, one data row with a 16-bit delta at byte 56.
-    std.mem.writeInt(i16, mvar[56..58], 32001, .big);
-    try testing.expectError(error.UnsupportedLayout, init(bytes, 0));
-    std.mem.writeInt(i16, mvar[56..58], 32000, .big);
     var shaper = try init(bytes, 0);
     defer shaper.deinit(testing.allocator);
-    // 2048 units per em: scale 128 is 4096 ppem.
-    try testing.expectEqual((1901 + 32000) * 128, (try shaper.metrics(4096)).ascender);
+    // At scale 128, 16,777,215 font units is the largest integer whose 26.6
+    // result fits i32; 16,777,216 rounds to 2^31 and does not.
+    shaper.mvar.ascender = 16_777_215 - 1901;
+    try testing.expectEqual(@as(i32, 2_147_483_520), (try shaper.metrics(4096)).ascender);
+    shaper.mvar.ascender = 16_777_216 - 1901;
+    try testing.expectError(error.UnsupportedPpem, shaper.metrics(4096));
+
+    shaper.mvar.ascender = 0;
+    shaper.mvar.descender = -16_776_733; // line magnitude 16,777,216: -2^31 fits.
+    try testing.expectEqual(@as(i32, -2_147_483_648), (try shaper.metrics(4096)).descender);
+    shaper.mvar.descender = -16_777_733;
+    try testing.expectError(error.UnsupportedPpem, shaper.metrics(4096));
 }
 
 test "MVAR keeps fractional named instance deltas until scaling" {
@@ -3417,6 +3427,8 @@ test "symbols hold marks like in HarfBuzz" {
                 "\u{1cf92}\u{1cf30}\u{1cf3b}\u{1cf05}\u{1cf22}\u{1cf2a}",
             // Whole, in parts, and with another mark that parts them.
             "=\u{338}≠≮\u{338}≠\u{323}\u{301}",
+            // Decomposing math symbols from U+219A to U+22ED.
+            "↚↛↮⇍⇎⇏∄∉∤∦≢≰⊈⊉",
             // Symbols that emoji sequences can start with too.
             "★\u{301}©\u{338}😀\u{323}",
             "\u{2011}\u{301}∑\u{20dd}",
