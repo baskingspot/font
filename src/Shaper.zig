@@ -2174,7 +2174,7 @@ test "metrics only reject scaled values outside i32" {
     shaper.mvar.ascender = 0;
     shaper.mvar.descender = -16_776_733; // line magnitude 16,777,216: -2^31 fits.
     try testing.expectEqual(@as(i32, -2_147_483_648), (try shaper.metrics(4096)).descender);
-    shaper.mvar.descender = -16_777_733;
+    shaper.mvar.descender = -16_776_735; // line magnitude 16,777,218: outside i32.
     try testing.expectError(error.UnsupportedPpem, shaper.metrics(4096));
 }
 
