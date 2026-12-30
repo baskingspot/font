@@ -555,7 +555,7 @@ fn put32(bytes: []u8, at: usize, value: u32) void {
     std.mem.writeInt(u32, bytes[at..][0..4], value, .big);
 }
 
-fn testFont(comptime tags: []const *const [4]u8, comptime tables: []const []const u8) ![]u8 {
+fn testFont(tags: []const *const [4]u8, tables: []const []const u8) ![]u8 {
     const plain = ot.Fixture.make();
     const count = std.mem.readInt(u16, plain[4..6], .big);
     const shift: u32 = @intCast(12 + 16 * (count + tables.len));
@@ -573,7 +573,8 @@ fn testFont(comptime tags: []const *const [4]u8, comptime tables: []const []cons
     }
     var start = shift + @as(u32, plain.len);
     for (tags, tables) |tag, table| {
-        try w.writeAll(tag ++ "\x00\x00\x00\x00");
+        try w.writeAll(tag);
+        try w.writeAll("\x00\x00\x00\x00");
         try w.writeInt(u32, start, .big);
         try w.writeInt(u32, @intCast(table.len), .big);
         start += @intCast(table.len);
@@ -613,7 +614,7 @@ test "COLR version 0 layers, foreground, and Table.open" {
     const cpal = testCpal();
     var used = false;
     const foreground: Foreground = .{
-        .color = .{ 0.25, 0.5, 0.75, 1 },
+        .color = .{ 0.25, 0.5, 0.75, 1.0 },
         .used = &used,
     };
     const table: Table = try .init(&colr, &cpal, 3, &.{});
@@ -633,11 +634,11 @@ test "COLR version 0 layers, foreground, and Table.open" {
     const first = try table.layer(0, foreground);
     try testing.expectEqual(@as(u16, 2), first.glyph);
     try testing.expect(!used);
-    try expectColor(first.color, .{ 10.0 / 255, 20.0 / 255, 30.0 / 255, 1 });
+    try expectColor(first.color, .{ 10.0 / 255.0, 20.0 / 255.0, 30.0 / 255.0, 1.0 });
     const second = try table.layer(1, foreground);
     try testing.expectEqual(@as(u16, 3), second.glyph);
     try testing.expect(used);
-    try expectColor(second.color, .{ 0.25, 0.5, 0.75, 1 });
+    try expectColor(second.color, .{ 0.25, 0.5, 0.75, 1.0 });
 
     const colr_bytes: []const u8 = &colr;
     const cpal_bytes: []const u8 = &cpal;
@@ -832,15 +833,18 @@ test "COLR version 1 paints, clip boxes, and listing" {
         else => return error.TestUnexpectedResult,
     }
     switch (try table.node(76, foreground, &stops)) {
-        .solid => |color| try expectColor(color, .{ 10.0 / 255, 20.0 / 255, 30.0 / 255, 1 }),
+        .solid => |color| try expectColor(
+            color,
+            .{ 10.0 / 255.0, 20.0 / 255.0, 30.0 / 255.0, 1.0 },
+        ),
         else => return error.TestUnexpectedResult,
     }
     switch (try table.node(81, foreground, &stops)) {
         .solid => |color| try expectColor(color, .{
-            40.0 / 255,
-            50.0 / 255,
-            60.0 / 255,
-            128.0 / 255 * 0.5,
+            40.0 / 255.0,
+            50.0 / 255.0,
+            60.0 / 255.0,
+            128.0 / 255.0 * 0.5,
         }),
         else => return error.TestUnexpectedResult,
     }
@@ -852,7 +856,10 @@ test "COLR version 1 paints, clip boxes, and listing" {
             try testing.expectEqual(Extend.pad, paint.line.extend);
             try testing.expectEqual(@as(usize, 1), paint.line.stops.len);
             try testing.expectApproxEqAbs(@as(f32, 0.5), paint.line.stops[0].offset, 1e-6);
-            try expectColor(paint.line.stops[0].color, .{ 10.0 / 255, 20.0 / 255, 30.0 / 255, 1 });
+            try expectColor(
+                paint.line.stops[0].color,
+                .{ 10.0 / 255.0, 20.0 / 255.0, 30.0 / 255.0, 1.0 },
+            );
         },
         else => return error.TestUnexpectedResult,
     }

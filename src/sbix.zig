@@ -214,7 +214,7 @@ test "a glyph uses the nearest larger strike that has it and follows duplicates"
     try testing.expectEqual(-1 + 1, moved.top);
 }
 
-fn testFont(comptime tags: []const *const [4]u8, comptime tables: []const []const u8) ![]u8 {
+fn testFont(tags: []const *const [4]u8, tables: []const []const u8) ![]u8 {
     const plain = ot.Fixture.make();
     const count = std.mem.readInt(u16, plain[4..6], .big);
     const shift: u32 = @intCast(12 + 16 * (count + tables.len));
@@ -232,7 +232,8 @@ fn testFont(comptime tags: []const *const [4]u8, comptime tables: []const []cons
     }
     var start = shift + @as(u32, plain.len);
     for (tags, tables) |tag, table| {
-        try w.writeAll(tag ++ "\x00\x00\x00\x00");
+        try w.writeAll(tag);
+        try w.writeAll("\x00\x00\x00\x00");
         try w.writeInt(u32, start, .big);
         try w.writeInt(u32, @intCast(table.len), .big);
         start += @intCast(table.len);
