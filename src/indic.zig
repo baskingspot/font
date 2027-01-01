@@ -5,6 +5,7 @@
 //! Khmer, Burmese and the other scripts have an order and stages of their own.
 
 const std = @import("std");
+const mem = std.mem;
 
 const arabic = @import("arabic.zig");
 const Buffer = @import("buffer.zig").Buffer;
@@ -404,8 +405,8 @@ pub const Shaping = struct {
         if (chosen) |tag| {
             const ordered = if (engine == .indic) all[1..] else all[0..1];
             const known = for (ordered) |candidate| {
-                if (std.mem.eql(u8, &tag, &candidate)) break true;
-            } else script == .Khmer or std.mem.eql(u8, &tag, "dflt");
+                if (mem.eql(u8, &tag, &candidate)) break true;
+            } else script == .Khmer or mem.eql(u8, &tag, "dflt");
             if (!known) return null;
         }
         var self: Shaping = .{
@@ -420,8 +421,8 @@ pub const Shaping = struct {
         };
         for (requested, 0..) |feature, i| {
             if (!plan.offered.isSet(i)) continue;
-            if (std.mem.eql(u8, &feature.tag, "rphf")) self.rphf = true;
-            if (std.mem.eql(u8, &feature.tag, "pref")) self.pref = true;
+            if (mem.eql(u8, &feature.tag, "rphf")) self.rphf = true;
+            if (mem.eql(u8, &feature.tag, "pref")) self.pref = true;
             // Scripts whose letters join have forms of their own.
             if (engine == .universal and feature.stage == universal.Stage.joined_forms and
                 !arabic.joins(script))
@@ -603,9 +604,9 @@ fn formed(glyph: *const Glyph) bool {
 /// Move one glyph and shift those between.
 pub fn move(glyphs: []Glyph, from: usize, to: usize) void {
     if (from < to) {
-        std.mem.rotate(Glyph, glyphs[from .. to + 1], 1);
+        mem.rotate(Glyph, glyphs[from .. to + 1], 1);
     } else {
-        std.mem.rotate(Glyph, glyphs[to .. from + 1], from - to);
+        mem.rotate(Glyph, glyphs[to .. from + 1], from - to);
     }
 }
 
@@ -619,11 +620,11 @@ pub fn flipMatras(glyphs: []Glyph) void {
     while (glyphs[last].place != .pre_matra) last -= 1;
     if (first == last) return;
     const signs = glyphs[first .. last + 1];
-    std.mem.reverse(Glyph, signs);
+    mem.reverse(Glyph, signs);
     var start: usize = 0;
     for (signs, 1..) |*glyph, end| {
         if (!isMatra(glyph)) continue;
-        std.mem.reverse(Glyph, signs[start..end]);
+        mem.reverse(Glyph, signs[start..end]);
         start = end;
     }
 }
@@ -737,7 +738,7 @@ const Shaper = struct {
         {
             // Older text puts the joiner that prevents a reph last.
             run.merge(start + 1, start + 3);
-            std.mem.swap(Glyph, &glyphs[1], &glyphs[2]);
+            mem.swap(Glyph, &glyphs[1], &glyphs[2]);
         }
         const found = try self.findBase(glyphs);
         for (glyphs[0..found.index]) |*glyph| {

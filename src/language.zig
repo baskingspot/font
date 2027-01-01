@@ -2,6 +2,7 @@
 //! forms of Cyrillic letters or Traditional forms of Chinese characters.
 
 const std = @import("std");
+const mem = std.mem;
 const testing = std.testing;
 
 const Tag = @import("layout.zig").Tag;
@@ -43,26 +44,26 @@ fn of(comptime tags: []const *const Tag) Language {
 }
 
 fn find(name: []const u8) Language {
-    var parts = std.mem.splitScalar(u8, name, '-');
+    var parts = mem.splitScalar(u8, name, '-');
     const code = parts.first();
     if (has(parts, "fonipa")) return of(&.{"IPPH"});
     if (has(parts, "fonnapa")) return of(&.{"APPH"});
     if (has(parts, "polyton")) return of(&.{"PGR "});
-    const cantonese = std.mem.eql(u8, code, "yue");
-    if (cantonese or std.mem.eql(u8, code, "zh") or std.mem.eql(u8, code, "cmn")) {
+    const cantonese = mem.eql(u8, code, "yue");
+    if (cantonese or mem.eql(u8, code, "zh") or mem.eql(u8, code, "cmn")) {
         if (has(parts, "hans")) return of(&.{"ZHS "});
         if (has(parts, "hk")) return of(&.{"ZHH "});
         if (has(parts, "mo")) return of(&.{ "ZHTM", "ZHH " });
         if (has(parts, "hant") or has(parts, "tw")) return of(&.{"ZHT "});
         return if (cantonese) of(&.{"ZHH "}) else of(&.{"ZHS "});
     }
-    if (std.mem.eql(u8, code, "ro") and has(parts, "md")) return of(&.{ "MOL ", "ROM " });
+    if (mem.eql(u8, code, "ro") and has(parts, "md")) return of(&.{ "MOL ", "ROM " });
     if (code.len != 2 and code.len != 3) return .empty;
     var result: Language = .empty;
     var count: usize = 0;
     var rest: []const u8 = rows;
     while (rest.len != 0) : (rest = rest[7..]) {
-        if (!std.mem.eql(u8, std.mem.trimEnd(u8, rest[0..3], " "), code)) continue;
+        if (!mem.eql(u8, mem.trimEnd(u8, rest[0..3], " "), code)) continue;
         result.tags[count] = rest[3..7].*;
         count += 1;
     }
@@ -74,9 +75,9 @@ fn find(name: []const u8) Language {
     return result;
 }
 
-fn has(parts: std.mem.SplitIterator(u8, .scalar), wanted: []const u8) bool {
+fn has(parts: mem.SplitIterator(u8, .scalar), wanted: []const u8) bool {
     var rest = parts;
-    while (rest.next()) |part| if (std.mem.eql(u8, part, wanted)) return true;
+    while (rest.next()) |part| if (mem.eql(u8, part, wanted)) return true;
     return false;
 }
 

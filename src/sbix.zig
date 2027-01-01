@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const Io = std.Io;
+const mem = std.mem;
 const testing = std.testing;
 
 const color = @import("color.zig");
@@ -93,7 +94,7 @@ pub const Strikes = struct {
         out: []u8,
     ) Error!color.Bitmap {
         const record = picked.record;
-        if (!std.mem.eql(u8, record[4..8], "png ")) return error.UnsupportedFont;
+        if (!mem.eql(u8, record[4..8], "png ")) return error.UnsupportedFont;
         const image = try png.decode(record[8..], scratch, out);
         const shift = try self.shifted(picked.glyph, picked.ppem);
         return .{
@@ -131,7 +132,7 @@ fn find(strike: Strikes.Strike, glyph: u32, glyph_count: u16) Error!?[]const u8 
         if (end < start) return error.InvalidFont;
         const record = try range(strike.bytes, start, end - start);
         if (record.len < 8) return error.InvalidFont;
-        if (!std.mem.eql(u8, record[4..8], "dupe")) return record;
+        if (!mem.eql(u8, record[4..8], "dupe")) return record;
         current = try read(u16, record, 8);
     }
     return error.InvalidFont;
@@ -140,7 +141,7 @@ fn find(strike: Strikes.Strike, glyph: u32, glyph_count: u16) Error!?[]const u8 
 const TestStrike = struct { ppem: u16, records: [3][]const u8 };
 
 fn build(storage: []u8, strikes: []const TestStrike) []u8 {
-    const put = std.mem.writeInt;
+    const put = mem.writeInt;
     @memset(storage, 0);
     storage[1] = 1;
     storage[7] = @intCast(strikes.len);
@@ -216,7 +217,7 @@ test "a glyph uses the nearest larger strike that has it and follows duplicates"
 
 fn testFont(tags: []const *const [4]u8, tables: []const []const u8) ![]u8 {
     const plain = ot.Fixture.make();
-    const count = std.mem.readInt(u16, plain[4..6], .big);
+    const count = mem.readInt(u16, plain[4..6], .big);
     const shift: u32 = @intCast(12 + 16 * (count + tables.len));
     var out: Io.Writer.Allocating = .init(testing.allocator);
     errdefer out.deinit();
@@ -227,7 +228,7 @@ fn testFont(tags: []const *const [4]u8, tables: []const []const u8) ![]u8 {
     for (0..count) |i| {
         const record = plain[12 + 16 * i ..][0..16];
         try w.writeAll(record[0..8]);
-        try w.writeInt(u32, shift + std.mem.readInt(u32, record[8..12], .big), .big);
+        try w.writeInt(u32, shift + mem.readInt(u32, record[8..12], .big), .big);
         try w.writeAll(record[12..16]);
     }
     var start = shift + @as(u32, plain.len);

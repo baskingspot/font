@@ -5,8 +5,9 @@ const assert = std.debug.assert;
 const print = std.debug.print;
 const Io = std.Io;
 const maxInt = std.math.maxInt;
-const Allocator = std.mem.Allocator;
-const readInt = std.mem.readInt;
+const mem = std.mem;
+const Allocator = mem.Allocator;
+const readInt = mem.readInt;
 const testing = std.testing;
 const Utf8View = std.unicode.Utf8View;
 const builtin = @import("builtin");
@@ -225,9 +226,9 @@ fn customize(
     var count = standard.len;
     const last = standard[count - 1].stage;
     for (settings) |setting| {
-        if (withoutLiga(script) and std.mem.eql(u8, &setting.tag, "liga")) continue;
+        if (withoutLiga(script) and mem.eql(u8, &setting.tag, "liga")) continue;
         const feature = for (storage[0..count]) |*feature| {
-            if (std.mem.eql(u8, &feature.tag, &setting.tag)) break feature;
+            if (mem.eql(u8, &feature.tag, &setting.tag)) break feature;
         } else new: {
             storage[count] = .{ .tag = setting.tag, .stage = last };
             count += 1;
@@ -361,7 +362,7 @@ fn writtenFor(table: ?layout.Table, script: Script) !bool {
     const own_tag = [1][4]u8{scriptTag(script)};
     const tags = indic.tags(script) orelse &own_tag;
     const chosen = try layout.chooseScript(table orelse return false, tags) orelse return false;
-    for (tags) |tag| if (std.mem.eql(u8, &chosen, &tag)) return true;
+    for (tags) |tag| if (mem.eql(u8, &chosen, &tag)) return true;
     return false;
 }
 
@@ -370,7 +371,7 @@ fn likeLatin(self: *const Shaper, script: Script) !bool {
     if (!scriptIsPlain(script)) return false;
     const gsub = self.gsub orelse return false;
     const chosen = try layout.chooseScript(gsub, &.{scriptTag(script)}) orelse return false;
-    return std.mem.eql(u8, &chosen, "DFLT") or std.mem.eql(u8, &chosen, "latn");
+    return mem.eql(u8, &chosen, "DFLT") or mem.eql(u8, &chosen, "latn");
 }
 
 // Whether a font keeps the rules that this script can't do without in tables
@@ -387,7 +388,7 @@ fn rulesElsewhere(self: *const Shaper, script: Script) !bool {
 }
 
 fn requests(list: []const Feature, tag: *const [4]u8) bool {
-    for (list) |feature| if (std.mem.eql(u8, &feature.tag, tag)) return true;
+    for (list) |feature| if (mem.eql(u8, &feature.tag, tag)) return true;
     return false;
 }
 
@@ -468,7 +469,7 @@ pub fn initWithAxes(bytes: []const u8, index: u32, axes: []const Axis) !Shaper {
     }
     // Like HarfBuzz, use advances and anchors as they are at the default
     // coordinates, even if a region there claims a constant change.
-    if (std.mem.allEqual(i16, normalized, 0)) return result;
+    if (mem.allEqual(i16, normalized, 0)) return result;
     // Without HVAR, the advance may depend on gvar phantom points.
     const hvar = try optional(&face, "HVAR") orelse return error.UnsupportedFont;
     result.hvar = try .init(hvar, normalized);
@@ -900,7 +901,7 @@ const Space = union(enum) {
 
     // Remember which space a glyph stands for until it gets a width.
     fn kindOf(face: *const FontFace, scalar: u21) !Item.Kind {
-        const index = std.mem.findScalar(u21, &scalars, scalar) orelse return .visible;
+        const index = mem.findScalar(u21, &scalars, scalar) orelse return .visible;
         if (try face.glyphIndex(scalar) != 0) return .visible;
         if ((scalar == 0x2000 or scalar == 0x2001) and try face.glyphIndex(scalar + 2) != 0)
             return .visible;
@@ -994,11 +995,11 @@ fn extendCluster(glyphs: []Item, previous: usize) void {
 }
 
 fn reverseClusters(glyphs: []Item) void {
-    std.mem.reverse(Item, glyphs);
+    mem.reverse(Item, glyphs);
     var start: usize = 0;
     for (glyphs, 1..) |glyph, end| {
         if (end < glyphs.len and glyphs[end].cluster == glyph.cluster) continue;
-        std.mem.reverse(Item, glyphs[start..end]);
+        mem.reverse(Item, glyphs[start..end]);
         start = end;
     }
 }
@@ -1443,7 +1444,7 @@ fn finishClusters(bytes: []const u8, glyphs: []Item) void {
         if (glyph.cluster == start or scalar == 0x200c) {
             // HarfBuzz joins a pictograph after any ZWJ, even without the
             // preceding pictograph required for an editor grapheme by GB11.
-            const joined = continues(scalar) or std.mem.endsWith(
+            const joined = continues(scalar) or mem.endsWith(
                 u8,
                 bytes[0..start],
                 "\u{200d}",
@@ -2037,8 +2038,8 @@ fn cffFixture() [290]u8 {
     for (tags, offsets, lengths, 0..) |tag, offset, length, i| {
         const entry = bytes[12 + i * 16 ..];
         @memcpy(entry[0..4], tag);
-        std.mem.writeInt(u32, entry[8..12], offset, .big);
-        std.mem.writeInt(u32, entry[12..16], length, .big);
+        mem.writeInt(u32, entry[8..12], offset, .big);
+        mem.writeInt(u32, entry[12..16], length, .big);
     }
     @memcpy(bytes[108..139], "\x01\x00\x04\x01\x00\x01\x01\x01\x02A" ++
         "\x00\x01\x01\x01\x03\xa0\x11\x00\x00\x00\x00" ++
@@ -2103,8 +2104,8 @@ fn variableFont(bytes: []u8, table: enum { HVAR, MVAR }, peak: u16) !void {
     const data = @constCast(try face.table("MATH"));
     for (0..face.directory.len / 16) |i| {
         const tag = @constCast(face.directory[i * 16 ..][0..4]);
-        if (std.mem.eql(u8, tag, "fpgm")) @memcpy(tag, "fvar");
-        if (std.mem.eql(u8, tag, "MATH")) @memcpy(tag, @tagName(table));
+        if (mem.eql(u8, tag, "fpgm")) @memcpy(tag, "fvar");
+        if (mem.eql(u8, tag, "MATH")) @memcpy(tag, @tagName(table));
     }
     const axes = [_]u16{ 1, 0, 16, 2, 2, 20, 1, 12 } ++
         [_]u16{ 0x7767, 0x6874, 100, 0, 400, 0, 900, 0, 0, 256 } ++ // wght
@@ -2118,8 +2119,8 @@ fn variableFont(bytes: []u8, table: enum { HVAR, MVAR }, peak: u16) !void {
     const deltas_table = header ++
         [_]u16{ 1, 0, 12, 1, 0, 28, 2, 1, 0, peak, 16384, 0, peak, 16384 } ++
         [_]u16{ 1, 1, 1, 0, 0xff36, 0, 1, 0 };
-    for (axes, 0..) |value, i| std.mem.writeInt(u16, fvar[2 * i ..][0..2], value, .big);
-    for (deltas_table, 0..) |value, i| std.mem.writeInt(u16, data[2 * i ..][0..2], value, .big);
+    for (axes, 0..) |value, i| mem.writeInt(u16, fvar[2 * i ..][0..2], value, .big);
+    for (deltas_table, 0..) |value, i| mem.writeInt(u16, data[2 * i ..][0..2], value, .big);
 }
 
 test "advances use all 16 bits, before and after a variation" {
@@ -2135,7 +2136,7 @@ test "advances use all 16 bits, before and after a variation" {
             .{ .tag = "wdth".*, .value = 200 },
         };
         for ([_]u16{ 32767, 32768, 65535 }) |width| {
-            std.mem.writeInt(u16, advance, width, .big);
+            mem.writeInt(u16, advance, width, .big);
             var shaper = try initWithAxes(bytes, 0, &axes);
             defer shaper.deinit(testing.allocator);
             var reference = try Reference.open(bytes, 0, &axes);
@@ -2209,11 +2210,11 @@ test "MVAR keeps fractional named instance deltas until scaling" {
     const hvar = @constCast(try face.table("GSUB"));
     const mvar = try face.table("MVAR");
     const header = [_]u16{ 1, 0, 0, 20, 0, 58, 0, 0, 0, 0 };
-    for (header, 0..) |value, i| std.mem.writeInt(u16, hvar[2 * i ..][0..2], value, .big);
+    for (header, 0..) |value, i| mem.writeInt(u16, hvar[2 * i ..][0..2], value, .big);
     @memcpy(hvar[20..64], mvar[20..64]);
     for (0..face.directory.len / 16) |i| {
         const tag = @constCast(face.directory[i * 16 ..][0..4]);
-        if (std.mem.eql(u8, tag, "GSUB")) @memcpy(tag, "HVAR");
+        if (mem.eql(u8, tag, "GSUB")) @memcpy(tag, "HVAR");
     }
     // Named width contributes 1/2, overriding weight multiplies that by 1/2.
     const axes = [_]Axis{.{ .tag = "wght".*, .value = 650 }};
@@ -2274,7 +2275,7 @@ test "the first matching range replaces features, and rvrn runs before the rest"
         [_]u16{ 1, 0, 1, 1, 0, 12, 0, 1, 1 } ++ // rvrn: a to b.
         [_]u16{ 1, 0, 2, 0, 0, 18, 1, 0, 22, 0, 0, 0, 1, 2 }; // calt: nothing. rvrn: a to d.
     const gsub = @constCast(try face.table("GSUB"));
-    for (words, 0..) |word, i| std.mem.writeInt(u16, gsub[2 * i ..][0..2], word, .big);
+    for (words, 0..) |word, i| mem.writeInt(u16, gsub[2 * i ..][0..2], word, .big);
 
     const Case = struct { wght: f32, wdth: f32 = 100, count: usize = 2, want: [2]u16 };
     for ([_]Case{
@@ -2323,7 +2324,7 @@ test "Hebrew ignores kerning from a font without Hebrew positioning rules" {
         const words = [_]u16{ 1, 0, 10, 30, 44, 1, tag[0], tag[1], 8, 4, 0, 0, 0xffff, 1, 0 } ++
             [_]u16{ 1, 0x6b65, 0x726e, 8, 0, 1, 0, 1, 4, 2, 0, 1, 8 } ++ // One kern lookup.
             [_]u16{ 1, 12, 4, 0, 1, 18, 1, 1, paren, 1, paren, 0xff9c };
-        for (words, 0..) |word, i| std.mem.writeInt(u16, gpos[2 * i ..][0..2], word, .big);
+        for (words, 0..) |word, i| mem.writeInt(u16, gpos[2 * i ..][0..2], word, .big);
         var shaper = try init(bytes, 0);
         defer shaper.deinit(testing.allocator);
         var reference = try Reference.open(bytes, 0, &.{});
@@ -2338,13 +2339,13 @@ test "Hebrew ignores kerning from a font without Hebrew positioning rules" {
 
     // Without Hebrew rules, a pair in the kern table applies. So it does
     // without any GPOS, also to Latin.
-    std.mem.writeInt(u32, gpos[12..16], readInt(u32, "DFLT", .big), .big);
+    mem.writeInt(u32, gpos[12..16], readInt(u32, "DFLT", .big), .big);
     const kern = @constCast(try face.table("kern"));
     const only = [_]u16{ 20, 1, 1, 0, 0, 0, paren, paren, 0xff9c }; // One subtable with one pair.
-    for (only, 3..) |word, i| std.mem.writeInt(u16, kern[2 * i ..][0..2], word, .big);
+    for (only, 3..) |word, i| mem.writeInt(u16, kern[2 * i ..][0..2], word, .big);
     for ([_]bool{ true, false }) |positioned| {
         if (!positioned) @memcpy(
-            @constCast(bytes[std.mem.find(u8, bytes, "GPOS").?..][0..4]),
+            @constCast(bytes[mem.find(u8, bytes, "GPOS").?..][0..4]),
             "none",
         );
         var shaper = try init(bytes, 0);
@@ -2368,7 +2369,7 @@ test "Thai, Lao and Khmer ignore an old kern table" {
     defer testing.allocator.free(bytes);
     // Hide the rules that take the place of the table.
     const directory = @constCast((try FontFace.init(bytes)).directory);
-    @memcpy(directory[std.mem.find(u8, directory, "GPOS").?..][0..4], "GPOT");
+    @memcpy(directory[mem.find(u8, directory, "GPOS").?..][0..4], "GPOT");
     var shaper = try init(bytes, 0);
     defer shaper.deinit(testing.allocator);
     var reference = try Reference.open(bytes, 0, &.{});
@@ -2405,7 +2406,7 @@ test "a hidden character keeps the height that a rule gives it" {
         // Move U+200E right, up and apart.
         [_]u16{ 1, 4, 1, 0, 1, 8, 1, 12, 7, 100, 200, 300, 1, 1, mark };
     const gpos = @constCast(try face.table("GPOS"));
-    for (words, 0..) |word, i| std.mem.writeInt(u16, gpos[2 * i ..][0..2], word, .big);
+    for (words, 0..) |word, i| mem.writeInt(u16, gpos[2 * i ..][0..2], word, .big);
     var shaper = try init(bytes, 0);
     defer shaper.deinit(testing.allocator);
     var reference = try Reference.open(bytes, 0, &.{});
@@ -2665,15 +2666,15 @@ test "hidden controls part letters only where HarfBuzz lets them" {
         var buffer: [8]u8 = undefined;
         const joined = try shaper.shape(
             testing.allocator,
-            try std.mem.print(&buffer, "f{s}i", .{control}),
+            try mem.print(&buffer, "f{s}i", .{control}),
             16,
             &actual,
         );
-        try testing.expectEqual(!std.mem.eql(u8, control, "\u{200c}"), joined[0].id == ligature);
+        try testing.expectEqual(!mem.eql(u8, control, "\u{200c}"), joined[0].id == ligature);
         try testing.expectEqual(0, joined[1].x_advance);
         const kerned = try shaper.shape(
             testing.allocator,
-            try std.mem.print(&buffer, "A{s}V", .{control}),
+            try mem.print(&buffer, "A{s}V", .{control}),
             32,
             &actual,
         );
@@ -2719,7 +2720,7 @@ test "a contextual rule names a hidden control or looks past it" {
         [_]u16{ 3, 0, 1, 14, 1, 20, 0, 1, 1, a, 1, 1, try face.glyphIndex('b') } ++
         [_]u16{ 3, 0, 1, 18, 1, 24, 1, 0, 1, 1, 1, a, 1, 1, try face.glyphIndex(0xad) } ++
         [_]u16{ 1, 0, 1, 8, 1, 6, 1, 1, 1, a };
-    for (words, 0..) |word, i| std.mem.writeInt(u16, gsub[2 * i ..][0..2], word, .big);
+    for (words, 0..) |word, i| mem.writeInt(u16, gsub[2 * i ..][0..2], word, .big);
     var reference = try Reference.open(bytes, 0, &.{});
     defer reference.deinit();
     var shaper = try init(bytes, 0);
@@ -2872,7 +2873,7 @@ fn ligatureFont() ![]u8 {
         [_]u16{ 1, 8, 1, 14, 1, 1, try face.glyphIndex(',') } ++
         [_]u16{ 1, 4, try face.glyphIndex('X'), 2, try face.glyphIndex('.') };
     const table = @constCast(try face.table("GSUB"));
-    for (words, 0..) |word, i| std.mem.writeInt(u16, table[2 * i ..][0..2], word, .big);
+    for (words, 0..) |word, i| mem.writeInt(u16, table[2 * i ..][0..2], word, .big);
     return bytes;
 }
 
@@ -2961,7 +2962,7 @@ test "marks that set a direction are invisible in every script" {
     }) |case| {
         const name, const script, const direction, const texts = case;
         var path: [96]u8 = undefined;
-        const bytes = try readFont(try std.mem.print(&path, "{s}.ttf", .{name}));
+        const bytes = try readFont(try mem.print(&path, "{s}.ttf", .{name}));
         defer testing.allocator.free(bytes);
         var reference = try Reference.open(bytes, 0, &.{});
         defer reference.deinit();
@@ -3029,14 +3030,14 @@ test "HarfBuzz normalizes metric signs before scaling and ignores empty OS/2" {
     const face: FontFace = try .initIndex(bytes, 0);
     const os = @constCast(try face.table("OS/2"));
     const hhea = @constCast(try face.table("hhea"));
-    std.mem.writeInt(i16, hhea[4..6], -1201, .big);
-    std.mem.writeInt(i16, hhea[6..8], 701, .big);
+    mem.writeInt(i16, hhea[4..6], -1201, .big);
+    mem.writeInt(i16, hhea[6..8], 701, .big);
     os[63] |= 0x80;
     try checkMetrics(bytes, 410);
-    std.mem.writeInt(i16, os[72..74], -31, .big);
+    mem.writeInt(i16, os[72..74], -31, .big);
     for ([_]i16{ -1001, -32768 }, [_]i16{ 501, -32768 }) |ascender, descender| {
-        std.mem.writeInt(i16, os[68..70], ascender, .big);
-        std.mem.writeInt(i16, os[70..72], descender, .big);
+        mem.writeInt(i16, os[68..70], ascender, .big);
+        mem.writeInt(i16, os[70..72], descender, .big);
         try checkMetrics(bytes, -31);
     }
     @memset(os[4..8], 0);
@@ -3115,14 +3116,14 @@ test "every font-unit metric takes its own delta, and a missing one is not zero"
     const store = 12 + 8 * tags.len;
     const header = [_]u16{ 1, 0, 0, 8, tags.len, store };
     const regions = [_]u16{ 1, 0, 12, 1, 0, 28, 2, 1, 0, 0, 16384, 0, 0, 16384, tags.len, 1, 1, 0 };
-    for (header, 0..) |value, i| std.mem.writeInt(u16, data[2 * i ..][0..2], value, .big);
-    for (regions, 0..) |value, i| std.mem.writeInt(u16, data[store + 2 * i ..][0..2], value, .big);
+    for (header, 0..) |value, i| mem.writeInt(u16, data[2 * i ..][0..2], value, .big);
+    for (regions, 0..) |value, i| mem.writeInt(u16, data[store + 2 * i ..][0..2], value, .big);
     for (tags, 0..) |tag, i| {
         const record = data[12 + 8 * i ..][0..8];
         @memcpy(record[0..4], tag);
-        std.mem.writeInt(u32, record[4..8], @intCast(i), .big);
+        mem.writeInt(u32, record[4..8], @intCast(i), .big);
         const row = data[store + 2 * regions.len + 2 * i ..][0..2];
-        std.mem.writeInt(i16, row, 7 + 10 * @as(i16, @intCast(i)), .big);
+        mem.writeInt(i16, row, 7 + 10 * @as(i16, @intCast(i)), .big);
     }
     // Version 2 needs more room than the font's own table has.
     const os = data[512..][0..96];
@@ -3133,15 +3134,15 @@ test "every font-unit metric takes its own delta, and a missing one is not zero"
     const directory = @constCast(face.directory);
     for (0..directory.len / 16) |i| {
         const record = directory[16 * i ..][0..16];
-        if (!std.mem.eql(u8, record[0..4], "OS/2")) continue;
-        std.mem.writeInt(u32, record[8..12], @intCast(os.ptr - bytes.ptr), .big);
-        std.mem.writeInt(u32, record[12..16], os.len, .big);
+        if (!mem.eql(u8, record[0..4], "OS/2")) continue;
+        mem.writeInt(u32, record[8..12], @intCast(os.ptr - bytes.ptr), .big);
+        mem.writeInt(u32, record[12..16], os.len, .big);
     }
     for ([_]usize{ 14, 16, 22, 24, 26, 28, 86, 88 }, 0..) |field, i| {
-        std.mem.writeInt(i16, os[field..][0..2], 1000 + 100 * @as(i16, @intCast(i)), .big);
+        mem.writeInt(i16, os[field..][0..2], 1000 + 100 * @as(i16, @intCast(i)), .big);
     }
     // The last delta takes this height to zero, which still is a value.
-    std.mem.writeInt(i16, os[86..88], -127, .big);
+    mem.writeInt(i16, os[86..88], -127, .big);
     const all = try checkUnits(bytes);
     try testing.expectEqual(0, all.x_height);
     try testing.expect(all.underline != null and all.superscript != null);
@@ -3165,14 +3166,14 @@ test "every font-unit metric takes its own delta, and a missing one is not zero"
     for (0..directory.len / 16) |i| {
         const record = directory[16 * i ..][0..16];
         // Cut each table short, then hide it.
-        const size: u32 = if (std.mem.eql(u8, record[0..4], "OS/2"))
+        const size: u32 = if (mem.eql(u8, record[0..4], "OS/2"))
             95
-        else if (std.mem.eql(u8, record[0..4], "post"))
+        else if (mem.eql(u8, record[0..4], "post"))
             31
         else
             continue;
         const saved = record.*;
-        std.mem.writeInt(u32, record[12..16], size, .big);
+        mem.writeInt(u32, record[12..16], size, .big);
         const short = try checkUnits(bytes);
         record.* = saved;
         record[0] = 'x';
@@ -3263,23 +3264,23 @@ test "Latin marks without GPOS match HarfBuzz inside a range and defer unsupport
 
         // A mark follows its letter when kerning moves it, before or after.
         const q = try shaper.face.glyphIndex('q');
-        const records = std.mem.bytesAsSlice(
+        const records = mem.bytesAsSlice(
             [16]u8,
             bytes[12..][0 .. 16 * readInt(u16, bytes[4..6], .big)],
         );
         // HarfBuzz needs the directory in order, so move the names of the
         // glyphs between hmtx and loca.
         const loca = for (records, 0..) |record, i| {
-            if (std.mem.startsWith(u8, &record, "loca")) break i;
+            if (mem.startsWith(u8, &record, "loca")) break i;
         } else unreachable;
         const post = for (records, 0..) |record, i| {
-            if (std.mem.startsWith(u8, &record, "post")) break i;
+            if (mem.startsWith(u8, &record, "post")) break i;
         } else unreachable;
-        std.mem.rotate([16]u8, records[loca .. post + 1], post - loca);
+        mem.rotate([16]u8, records[loca .. post + 1], post - loca);
         @memcpy(records[loca][0..4], "kern");
         const table = @constCast(try (try FontFace.init(bytes)).table("kern"));
         for ([_]u16{ 0, 1, 0, 20, 1, 1, 0, 0, 0, q, q, 0xff00 }, 0..) |word, i| {
-            std.mem.writeInt(u16, table[2 * i ..][0..2], word, .big);
+            mem.writeInt(u16, table[2 * i ..][0..2], word, .big);
         }
         var kerned = try init(bytes, 0);
         defer kerned.deinit(testing.allocator);
@@ -3393,7 +3394,7 @@ test "characters that composition never makes match HarfBuzz" {
         defer shaper.deinit(testing.allocator);
         var reference = try Reference.open(bytes, 0, &.{});
         defer reference.deinit();
-        const hebrew = std.mem.find(u8, name, "Hebrew") != null;
+        const hebrew = mem.find(u8, name, "Hebrew") != null;
         for ([_][]const u8{
             // Marks alone in a stack, before and after others, and as a pair.
             "a\u{340}b\u{341}",
@@ -3491,7 +3492,7 @@ test "exhausted rules leave ASCII drawable and defer other text to the caller" {
         [_]u16{ 1, 8, 1, 14, 1, 1, try shaper.face.glyphIndex('a') } ++
         [_]u16{count} ++ @as([count]u16, @splat(2 + 2 * count)) ++ [_]u16{ 5, 2, 0xfff0 };
     var table: [2 * words.len]u8 = undefined;
-    for (words, 0..) |word, i| std.mem.writeInt(u16, table[2 * i ..][0..2], word, .big);
+    for (words, 0..) |word, i| mem.writeInt(u16, table[2 * i ..][0..2], word, .big);
     shaper.gsub = .{ .bytes = &table };
     var out: [8]Glyph = undefined;
     // DejaVu Sans has 2048 units per em. At 32 ppem one unit is one 26.6 step.
@@ -3519,7 +3520,7 @@ test "rules without lists match HarfBuzz, and damaged ones defer the run" {
     {
         // A required feature past the end of the list counts as none.
         const scripts = gsub[readInt(u16, gsub[4..6], .big)..];
-        const record = std.mem.find(u8, scripts, "latn").?;
+        const record = mem.find(u8, scripts, "latn").?;
         const latin = scripts[readInt(u16, scripts[record + 4 ..][0..2], .big)..];
         const language = latin[readInt(u16, latin[0..2], .big)..];
         try testing.expectEqual(0xffff, readInt(u16, language[2..4], .big));
@@ -3589,7 +3590,7 @@ test "simple scripts match HarfBuzz, and contextual alternates pass over jamo" {
         // Replace "a" and missing characters with the next glyph.
         [_]u16{ 1, 4, 1, 0, 1, 8, 1, 6, 1, 1, 2, 0, a };
     const gsub = @constCast(try face.table("GSUB"));
-    for (words, 0..) |word, i| std.mem.writeInt(u16, gsub[2 * i ..][0..2], word, .big);
+    for (words, 0..) |word, i| mem.writeInt(u16, gsub[2 * i ..][0..2], word, .big);
     var shaper = try init(bytes, 0);
     defer shaper.deinit(testing.allocator);
     var reference = try Reference.open(bytes, 0, &.{});
@@ -3634,7 +3635,7 @@ test "a mark without a letter hangs from a dotted circle" {
     for ([_][]const u8{ "\u{301}", "\u{323}\u{308}", "\u{5b8}", "\u{20d7}" }) |marks| {
         var buffer: [16]u8 = undefined;
         const spelled = try reference.shape(
-            try std.mem.print(&buffer, "◌{s}", .{marks}),
+            try mem.print(&buffer, "◌{s}", .{marks}),
             16,
             &expected,
         );
@@ -3982,7 +3983,7 @@ test "plain RTL runs and Arabic range joining match HarfBuzz with absolute clust
         "\u{200c}سلام\u{200d}",
         "١سلام۲",
     }) |context| {
-        const start = std.mem.find(u8, context, "سلام").?;
+        const start = mem.find(u8, context, "سلام").?;
         const range: Range = .{ .start = start, .end = start + "سلام".len };
         const want = try reference.shapeRange(context, range, run, &expected);
         try testing.expectEqualSlices(
@@ -4193,8 +4194,8 @@ test "scripts that reorder syllables match HarfBuzz in words, random text and bo
         const name, const tag, const words, const letters = case;
         errdefer print("{s}\n", .{name});
         var path: [96]u8 = undefined;
-        const bytes = try readFont(try std.mem.print(&path, "noto/Noto{s}{s}-Regular.ttf", .{
-            if (std.mem.eql(u8, name, "Tibetan")) "Serif" else "Sans",
+        const bytes = try readFont(try mem.print(&path, "noto/Noto{s}{s}-Regular.ttf", .{
+            if (mem.eql(u8, name, "Tibetan")) "Serif" else "Sans",
             name,
         }));
         defer testing.allocator.free(bytes);
@@ -4207,14 +4208,14 @@ test "scripts that reorder syllables match HarfBuzz in words, random text and bo
             if (old) {
                 const newer = tag orelse continue;
                 // Hide the rules for the newer tag, and keep the tags in order.
-                while (std.mem.find(u8, bytes, newer)) |at| bytes[at + 3] = '1';
+                while (mem.find(u8, bytes, newer)) |at| bytes[at + 3] = '1';
             }
             var shaper = try init(bytes, 0);
             defer shaper.deinit(testing.allocator);
             var reference = try Reference.open(bytes, 0, &.{});
             defer reference.deinit();
             var out: [128]Glyph = undefined;
-            if (old and std.mem.eql(u8, name, "Oriya")) {
+            if (old and mem.eql(u8, name, "Oriya")) {
                 // Its other rules are for fonts that know no Odia.
                 try testing.expectError(
                     error.UnsupportedShaping,
@@ -4223,12 +4224,12 @@ test "scripts that reorder syllables match HarfBuzz in words, random text and bo
                 continue;
             }
             try expectReference(&shaper, &reference, words);
-            if (std.mem.eql(u8, name, "Devanagari")) {
+            if (mem.eql(u8, name, "Devanagari")) {
                 // One syllable, too long to order in bounded time.
                 const long: [128][6]u8 = @splat("क्".*);
                 try testing.expectError(
                     error.UnsupportedShaping,
-                    shaper.shape(testing.allocator, std.mem.asBytes(&long), 16, &out),
+                    shaper.shape(testing.allocator, mem.asBytes(&long), 16, &out),
                 );
             }
             var prng: std.Random.DefaultPrng = .init(27);
@@ -4290,7 +4291,7 @@ test "Bengali vowels look different where a word starts, also after the text bef
         true, true, false, false, false, true, true, true, false, false, true, false, false,
     }) |before, starts| {
         var buffer: [16]u8 = undefined;
-        const text = try std.mem.print(&buffer, "{s}কে", .{before});
+        const text = try mem.print(&buffer, "{s}কে", .{before});
         const range: Range = .{ .start = before.len, .end = text.len };
         const want = try reference.shapeRange(text, range, run, &expected);
         try testing.expectEqualSlices(
@@ -4318,7 +4319,7 @@ test "a syllable takes the form of its place in the word when a font has forms" 
     for ([_][2]*const [4]u8{
         .{ "abvs", "init" }, .{ "psts", "medi" }, .{ "blws", "fina" }, .{ "pres", "isol" },
     }) |names| {
-        const at = std.mem.find(u8, bytes, names[0]) orelse return error.MissingFeature;
+        const at = mem.find(u8, bytes, names[0]) orelse return error.MissingFeature;
         bytes[at..][0..4].* = names[1].*;
     }
     var shaper = try init(bytes, 0);
@@ -4382,7 +4383,7 @@ test "many scripts match HarfBuzz in random words" {
         const name, const first, const last = case;
         errdefer print("{s}\n", .{name});
         var path: [96]u8 = undefined;
-        const bytes = try readFont(try std.mem.print(
+        const bytes = try readFont(try mem.print(
             &path,
             "noto/NotoSans{s}-Regular.ttf",
             .{name},
@@ -4420,7 +4421,7 @@ test "joined scripts match HarfBuzz wherever a run is cut" {
     }) |name, text| {
         errdefer print("{s}\n", .{name});
         var path: [96]u8 = undefined;
-        const bytes = try readFont(try std.mem.print(
+        const bytes = try readFont(try mem.print(
             &path,
             "noto/NotoSans{s}-Regular.ttf",
             .{name},
@@ -4471,7 +4472,7 @@ test "Graphite and Apple tables change nothing unless a script has its only rule
         const name, const simple, const complex = case;
         errdefer print("{s}\n", .{name});
         var path: [96]u8 = undefined;
-        const bytes = try readFont(try std.mem.print(&path, "{s}.ttf", .{name}));
+        const bytes = try readFont(try mem.print(&path, "{s}.ttf", .{name}));
         defer testing.allocator.free(bytes);
         const directory = bytes[0 .. 12 + 16 * @as(usize, bytes[5])];
         var expected: [16]Glyph = undefined;
@@ -4479,7 +4480,7 @@ test "Graphite and Apple tables change nothing unless a script has its only rule
         for ([_]*const [4]u8{ "trak", "Silf", "morx", "mort", "kerx" }) |tag| {
             var plain = try init(bytes, 0);
             defer plain.deinit(testing.allocator);
-            const slot = directory[std.mem.find(u8, directory, "gasp").?..][0..4];
+            const slot = directory[mem.find(u8, directory, "gasp").?..][0..4];
             slot.* = tag.*;
             defer slot.* = "gasp".*;
             var both = try init(bytes, 0);
@@ -4494,9 +4495,9 @@ test "Graphite and Apple tables change nothing unless a script has its only rule
             };
 
             // Tracking says nothing about how letters join.
-            const tracking = std.mem.eql(u8, tag, "trak");
-            const gsub = directory[std.mem.find(u8, directory, "GSUB").?..][0..4];
-            const gpos = directory[std.mem.find(u8, directory, "GPOS").?..][0..4];
+            const tracking = mem.eql(u8, tag, "trak");
+            const gsub = directory[mem.find(u8, directory, "GSUB").?..][0..4];
+            const gpos = directory[mem.find(u8, directory, "GPOS").?..][0..4];
             gsub.* = "none".*;
             gpos.* = "none".*;
             defer gsub.* = "GSUB".*;
@@ -4579,7 +4580,7 @@ test "Arabic ranges resolve joining only within HarfBuzz context" {
         try shaper.shapeRange(testing.allocator, joined, middle, run, &actual),
     );
     for ([_][]const u8{ "ب" ++ five ++ "ت", "ت" ++ five ++ "ب" }) |text| {
-        const offset = std.mem.find(u8, text, "ت").?;
+        const offset = mem.find(u8, text, "ت").?;
         const range: Range = .{ .start = offset, .end = offset + "ت".len };
         try testing.expectError(
             error.UnsupportedShaping,
@@ -4607,7 +4608,7 @@ test "Arabic missing marks follow the surviving starter and keep their own width
     var buffer: [18]u8 = undefined;
     var out: [6]Glyph = undefined;
     for (words) |left| for (words) |right| {
-        const text = try std.mem.print(&buffer, "x{s}{s}y", .{ left.text, right.text });
+        const text = try mem.print(&buffer, "x{s}{s}y", .{ left.text, right.text });
         const range: Range = .{ .start = 1, .end = text.len - 1 };
         var it = Utf8View.initUnchecked(text[1..range.end]).iterator();
         const got = try shaper.shapeRange(testing.allocator, text, range, .next(&it, 17), &out);

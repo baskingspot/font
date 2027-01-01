@@ -2,6 +2,7 @@
 //! instance, then decode only the rows selected by HVAR, MVAR and GPOS.
 
 const std = @import("std");
+const mem = std.mem;
 const testing = std.testing;
 
 const layout = @import("layout.zig");
@@ -220,7 +221,7 @@ pub const Mvar = struct {
     }
 
     fn number(comptime tag: *const [4]u8) u32 {
-        return comptime std.mem.readInt(u32, tag, .big);
+        return comptime mem.readInt(u32, tag, .big);
     }
 };
 
@@ -286,7 +287,7 @@ test "MVAR selects horizontal rows by tag, skips extensions and preserves fracti
         [_]u16{ 1, 0, 16, 2, 0, 26, 0, 26, 1, 1, 0, 16384, 16384 } ++
         [_]u16{ 3, 1, 1, 0, 0xfffb, 3, 201 };
     var bytes: [fields.len * 2]u8 = undefined;
-    for (fields, 0..) |value, i| std.mem.writeInt(u16, bytes[2 * i ..][0..2], value, .big);
+    for (fields, 0..) |value, i| mem.writeInt(u16, bytes[2 * i ..][0..2], value, .big);
     const coords = &[_]i16{8192};
     for (0..bytes.len) |n| try testing.expectError(
         error.InvalidFont,
@@ -321,7 +322,7 @@ test "MVAR keeps large deltas for metrics that can represent them" {
         0,      32767,
     };
     var bytes: [fields.len * 2]u8 = undefined;
-    for (fields, 0..) |value, i| std.mem.writeInt(u16, bytes[2 * i ..][0..2], value, .big);
+    for (fields, 0..) |value, i| mem.writeInt(u16, bytes[2 * i ..][0..2], value, .big);
     const coords = &[_]i16{16384};
     const line: Mvar = try .init(&bytes, coords);
     try testing.expectEqual(@as(f32, 32767), line.ascender);
@@ -329,14 +330,14 @@ test "MVAR keeps large deltas for metrics that can represent them" {
     try testing.expectEqual(@as(f32, 32767), all.ascender);
 
     fields[fields.len - 1] = @bitCast(@as(i16, -32768));
-    for (fields, 0..) |value, i| std.mem.writeInt(u16, bytes[2 * i ..][0..2], value, .big);
+    for (fields, 0..) |value, i| mem.writeInt(u16, bytes[2 * i ..][0..2], value, .big);
     try testing.expectEqual(@as(f32, -32768), (try Mvar.init(&bytes, coords)).ascender);
 
     // A non-line metric is skipped by init and read by initAll.
     fields[fields.len - 1] = 32767;
     fields[6] = 0x7868;
     fields[7] = 0x6774; // xhgt
-    for (fields, 0..) |value, i| std.mem.writeInt(u16, bytes[2 * i ..][0..2], value, .big);
+    for (fields, 0..) |value, i| mem.writeInt(u16, bytes[2 * i ..][0..2], value, .big);
     try testing.expectEqual(Mvar.zero, try Mvar.init(&bytes, coords));
     try testing.expectEqual(@as(f32, 32767), (try Mvar.initAll(&bytes, coords)).x_height);
 }
@@ -347,7 +348,7 @@ test "HVAR maps outer and inner indices, repeats the last entry and bounds selec
         [_]u16{ 1, 0, 16, 2, 0, 32, 0, 32, 1, 2, 0, 16384, 16384, 0, 8192, 16384 } ++
         [_]u16{ 2, 1, 2, 0, 1, 100, 0xfeff, 0x3806, 0x100, 0, 2, 0x0003 };
     var bytes: [fields.len * 2]u8 = undefined;
-    for (fields, 0..) |value, i| std.mem.writeInt(u16, bytes[2 * i ..][0..2], value, .big);
+    for (fields, 0..) |value, i| mem.writeInt(u16, bytes[2 * i ..][0..2], value, .big);
     const coords = &[_]i16{8192};
     for (0..bytes.len) |n| try testing.expectError(
         error.InvalidFont,
@@ -378,7 +379,7 @@ test "regions past the cache keep their own weights" {
     // The row moves by 10 in a cached region, 20 in 150 and 40 in 199.
     @memcpy(fields[8 + 3 * regions ..][0..8], &[_]u16{ 1, 0, 3, 127, 150, 199, 0x0a14, 0x2800 });
     var bytes: [fields.len * 2]u8 = undefined;
-    for (fields, 0..) |value, i| std.mem.writeInt(u16, bytes[2 * i ..][0..2], value, .big);
+    for (fields, 0..) |value, i| mem.writeInt(u16, bytes[2 * i ..][0..2], value, .big);
     const store: Store = try .init(&bytes, &.{8192});
     try testing.expectEqual(45, try store.delta(0));
 }

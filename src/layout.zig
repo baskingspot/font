@@ -190,6 +190,7 @@ pub const Plan = struct {
     /// Free with deinit. Take at most 128 features.
     pub fn init(
         gpa: mem.Allocator,
+        // ziglint-ignore: Z023 -- gpa first is the published parameter order
         comptime stage: Stage,
         table: Table,
         locale: Locale,

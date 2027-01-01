@@ -421,7 +421,7 @@ fn ruleSet(
                 .input = try classOf(tables.input, id),
                 .ahead = try classOf(tables.ahead, id),
             },
-            .coverage => comptime unreachable,
+            .coverage => unreachable,
         };
     } else null;
     for (0..count) |i| {

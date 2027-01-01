@@ -5,6 +5,7 @@
 const std = @import("std");
 const Io = std.Io;
 const math = std.math;
+const mem = std.mem;
 const testing = std.testing;
 
 const deltas = @import("deltas.zig");
@@ -515,7 +516,7 @@ const Fields = struct {
 };
 
 fn offset24(bytes: []const u8, at: usize) Error!usize {
-    return std.mem.readInt(u24, (try range(bytes, at, 3))[0..3], .big);
+    return mem.readInt(u24, (try range(bytes, at, 3))[0..3], .big);
 }
 
 // Records sorted by a leading glyph ID. The caller checked their length.
@@ -524,7 +525,7 @@ fn search(comptime size: usize, records: []const u8, glyph: u16) ?usize {
     var high = records.len / size;
     while (low < high) {
         const middle = (low + high) / 2;
-        const id = std.mem.readInt(u16, records[middle * size ..][0..2], .big);
+        const id = mem.readInt(u16, records[middle * size ..][0..2], .big);
         if (id == glyph) return middle;
         if (id < glyph) low = middle + 1 else high = middle;
     }
@@ -544,20 +545,20 @@ fn testCpal() [22]u8 {
 }
 
 fn put16(bytes: []u8, at: usize, value: u16) void {
-    std.mem.writeInt(u16, bytes[at..][0..2], value, .big);
+    mem.writeInt(u16, bytes[at..][0..2], value, .big);
 }
 
 fn put24(bytes: []u8, at: usize, value: u24) void {
-    std.mem.writeInt(u24, bytes[at..][0..3], value, .big);
+    mem.writeInt(u24, bytes[at..][0..3], value, .big);
 }
 
 fn put32(bytes: []u8, at: usize, value: u32) void {
-    std.mem.writeInt(u32, bytes[at..][0..4], value, .big);
+    mem.writeInt(u32, bytes[at..][0..4], value, .big);
 }
 
 fn testFont(tags: []const *const [4]u8, tables: []const []const u8) ![]u8 {
     const plain = ot.Fixture.make();
-    const count = std.mem.readInt(u16, plain[4..6], .big);
+    const count = mem.readInt(u16, plain[4..6], .big);
     const shift: u32 = @intCast(12 + 16 * (count + tables.len));
     var out: Io.Writer.Allocating = .init(testing.allocator);
     errdefer out.deinit();
@@ -568,7 +569,7 @@ fn testFont(tags: []const *const [4]u8, tables: []const []const u8) ![]u8 {
     for (0..count) |i| {
         const record = plain[12 + 16 * i ..][0..16];
         try w.writeAll(record[0..8]);
-        try w.writeInt(u32, shift + std.mem.readInt(u32, record[8..12], .big), .big);
+        try w.writeInt(u32, shift + mem.readInt(u32, record[8..12], .big), .big);
         try w.writeAll(record[12..16]);
     }
     var start = shift + @as(u32, plain.len);
